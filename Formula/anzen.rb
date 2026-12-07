@@ -3,8 +3,8 @@
 class Anzen < Formula
   desc "Security audit for macOS, Linux and Windows hosts"
   homepage "https://github.com/anzen-d/anzen"
-  url "https://github.com/anzen-d/anzen/releases/download/v0.33.0/anzen-0.33.0.tar.gz"
-  sha256 "e590d4f4018f973166af33979ee5a8ad4d37b466afecd55c1cbd972f45203abb"
+  url "https://github.com/anzen-d/anzen/releases/download/v0.33.1/anzen-0.33.1.tar.gz"
+  sha256 "13b1b858a4a1fabc936bf82e2638f546a6c5a27dacd496f0223eeb0068c0589e"
   license "AGPL-3.0-or-later"
 
   def install
