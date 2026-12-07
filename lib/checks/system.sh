@@ -36,9 +36,14 @@ run_system_check() {
 
     # Kernel vs installed
     if [ "$OS_FAMILY" = "debian" ]; then
-        INSTALLED_KERNEL=$(dpkg -l 2>/dev/null | grep "^ii.*linux-image" | awk '{print $3}' | sort -V | tail -1 || true)
+        # Compare kernel releases, not package versions: package linux-image-6.8.0-155-generic
+        # has version 6.8.0-155.155, which never contains uname -r (6.8.0-155-generic).
+        # /boot/vmlinuz-<release> covers Debian, Ubuntu and Proxmox (proxmox-kernel-*) alike.
+        local _k INSTALLED_KERNEL=""
+        INSTALLED_KERNEL=$(for _k in "${ANZEN_BOOT_DIR:-/boot}"/vmlinuz-*; do
+            [ -f "$_k" ] && printf '%s\n' "${_k##*/vmlinuz-}"; done | sort -V | tail -1)
         RUNNING_KERNEL=$(uname -r)
-        if [ -n "$INSTALLED_KERNEL" ] && ! echo "$INSTALLED_KERNEL" | grep -q "$RUNNING_KERNEL"; then
+        if [ -n "$INSTALLED_KERNEL" ] && [ "$INSTALLED_KERNEL" != "$RUNNING_KERNEL" ]; then
             warn "Running kernel ($RUNNING_KERNEL) differs from latest installed — reboot needed"
             remedy "reboot"
         else

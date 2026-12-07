@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-12-07
+
+### Fixed
+- "Running kernel differs from latest installed — reboot needed" was shown on
+  every Debian and Ubuntu host, even right after a reboot: the check compared
+  the package version (`6.8.0-155.155`) with the kernel release
+  (`6.8.0-155-generic`). It now compares the running kernel with the newest
+  `/boot/vmlinuz-*`, which also covers Proxmox kernels (`proxmox-kernel-*`),
+  where the check found nothing before. The finding ID is unchanged.
+
 ## [0.33.0] - 2026-11-23
 
 ### Added
