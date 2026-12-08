@@ -124,6 +124,6 @@ run_users_check() {
     fi
     if ! $pam_lockout; then
         warn "No PAM account lockout — brute force will not lock accounts"
-        remedy "# On Ubuntu 22.04+: pam-auth-update --enable faillock"
+        remedy "# Add pam_faillock.so to the PAM auth stack (see pam_faillock(8) EXAMPLES); Ubuntu 24.04 ships no pam-auth-update profile for it"
     fi
 }

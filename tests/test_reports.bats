@@ -270,7 +270,7 @@ print(len(rows))' "$REPORT_OUT"
 
 @test "lessons: first matching lesson per finding, one line per finding" {
     section "SSH Configuration"; fail "PermitRootLogin: yes — direct root SSH login allowed"
-    warn "SSH on default port 22"
+    warn "Example finding without a lesson"
     section "Users & Sudo"; fail "NOPASSWD: ALL — full root without a password prompt"
     run _findings_lessons
     [ "${#lines[@]}" -eq 2 ]
@@ -292,9 +292,9 @@ print(len(rows))' "$REPORT_OUT"
 @test "lessons: every lesson still matches a section and a message of the checks" {
     # A lesson whose check was renamed or removed must fail here, not rot
     local sections msgs sre mre title dead=""
-    sections=$(grep -rhoE '^[[:space:]]*section "[^"]+"' "$ANZEN_DIR"/lib/checks | sed -e 's/^[[:space:]]*section "//' -e 's/"$//')
+    sections=$(grep -rhoE '^[[:space:]]*section "[^"]+"' "$ANZEN_DIR"/lib/checks "$ANZEN_DIR"/plugins | sed -e 's/^[[:space:]]*section "//' -e 's/"$//')
     # CVE messages are built in awk: their severity words are in the split() list
-    msgs=$(grep -rhE '(fail|warn) "|expl = "|split\("CRITICAL HIGH' "$ANZEN_DIR"/lib/checks)
+    msgs=$(grep -rhE '(fail|warn) "|expl = "|split\("CRITICAL HIGH' "$ANZEN_DIR"/lib/checks "$ANZEN_DIR"/plugins)
     while IFS=$'\t' read -r sre mre title _; do
         case "$sre" in ''|'#'*) continue ;; esac
         grep -qiE "^($sre)$" <<< "$sections" || dead="$dead [section: $title]"
@@ -348,7 +348,7 @@ print(len(rows))' "$REPORT_OUT"
 @test "lessons: lesson_explain prints the finding, its fix and its lesson" {
     section "SSH Configuration"
     fail 'PermitRootLogin: yes — "root" login allowed (C:\x)'; remedy "sed -i 's/yes/no/' /etc/ssh/sshd_config"
-    warn "SSH on default port 22"
+    warn "Example finding without a lesson"
     generate_json_report "$REPORT_OUT"
     id=$(awk -F'\t' '$1 == "FAIL" { print $4 }' "$FINDINGS_FILE")
     run lesson_explain "$id" "$REPORT_OUT"

@@ -15,8 +15,38 @@ All notable changes to this project are documented here. The format follows
   not need, kernel settings weaker than recommended (sysctl, kexec, IP
   forwarding), container with extra kernel capabilities and changes since the
   last run. Each was checked against the software's own documentation.
+- 23 more lessons (55 in all): kernel update waiting for a reboot, system
+  file with a loose mode, sudo log settings, password expiry, minimum
+  password length, account lockout, SSH on port 22, SSH MAC algorithms,
+  version numbers in banners and Server headers, compilers and capture tools,
+  normal-user programs in the system PATH, userns-remap, live-restore,
+  containers without seccomp or AppArmor, Samba, root cron jobs, auditd, TCP
+  wrappers, rootkit scanners, Nginx Proxy Manager hosts without an access
+  list, many services and open ports, full disks, and `.rhosts`/`.netrc`/
+  `.forward` files. The host network lesson now also covers the "Docker &
+  Containers" finding.
+
+### Changed
+- "DOCKER_CONTENT_TRUST not set" is INFO without a remedy (was a WARN that
+  suggested `DOCKER_CONTENT_TRUST=1`). Docker is retiring Content Trust: the
+  Notary v1 service at notary.docker.io shuts down on 2026-12-08, and with
+  the variable set, pulls of tags without trust data fail. The finding ID is
+  unchanged.
+- `remediate.sh` writes the `ALL: ALL` → `/etc/hosts.deny` step as a MANUAL
+  comment: Debian and Ubuntu build sshd with TCP wrappers, so the step can
+  lock you out of SSH.
+- The account lockout remedy points to the `pam_faillock(8)` examples: Ubuntu
+  24.04 ships no `pam-auth-update` profile for faillock, so
+  `pam-auth-update --enable faillock` had nothing to enable.
 
 ### Fixed
+- "adds powerful capabilities: NET_RAW" is no longer reported for Docker
+  containers: Docker keeps NET_RAW in its default capability set, so
+  `cap_add: NET_RAW` adds nothing. Under Podman, whose default set leaves
+  NET_RAW out, it is still reported.
+- The systemd sandboxing check counts `PrivateTmp=disconnected` as set
+  (systemd.exec(5): a boolean or "disconnected", which `DynamicUser=`
+  implies).
 - The `usb-storage` remedy overwrote `/etc/modprobe.d/anzen-blacklist.conf`
   (`>`), dropping the module lines that earlier remedies of the same run had
   added. It now appends, like the others.
