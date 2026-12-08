@@ -105,7 +105,7 @@ run_modules_check() {
         ok "usb-storage module blacklisted"
     else
         warn "usb-storage not blacklisted (disable if USB storage not needed)"
-        remedy "echo 'blacklist usb-storage' > /etc/modprobe.d/anzen-blacklist.conf && update-initramfs -u"
+        remedy "echo 'blacklist usb-storage' >> /etc/modprobe.d/anzen-blacklist.conf && update-initramfs -u"
     fi
 
     # Check network protocol modules that are rarely needed
