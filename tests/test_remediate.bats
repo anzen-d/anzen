@@ -123,7 +123,7 @@ teardown() {
 
 # ── Steps that can lock the admin out are never run ──────────────────────────
 
-@test "remediate: reboot, firewall, kill and SSH login changes become MANUAL comments" {
+@test "remediate: reboot, firewall, kill, SSH login and TCP wrapper changes become MANUAL comments" {
     fail "reboot needed";  remedy "reboot"
     fail "selinux off";    remedy "sed -i 's/SELINUX=disabled/SELINUX=enforcing/' /etc/selinux/config && reboot"
     fail "ufw inactive";   remedy "ufw allow 22/tcp && ufw enable  # the allow rule keeps SSH reachable"
@@ -133,6 +133,7 @@ teardown() {
     fail "ssh port";       remedy "sed -i 's/^#*Port.*/Port 2222/' /etc/ssh/sshd_config && sshd -t"
     fail "ssh passwords";  remedy "sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config && sshd -t"
     fail "ssh allowusers"; remedy "sed -i '1i AllowUsers admin' /etc/ssh/sshd_config && sshd -t"
+    fail "hosts.deny";     remedy "echo 'ALL: ALL' >> /etc/hosts.deny  # then whitelist in hosts.allow"
     fail "harmless";       remedy "echo harmless-ran"
     generate_remediate_script "$REMEDIATE_OUT" >/dev/null
     bash -n "$REMEDIATE_OUT"
@@ -145,8 +146,8 @@ teardown() {
     [ "$status" -eq 0 ]
     [ ! -e "$BATS_TEST_TMPDIR/ran" ]
     [[ "$output" == *harmless-ran* ]]
-    [[ "$output" == *"9 step(s) marked MANUAL were not run"* ]]
-    [ "$(grep -c '^# MANUAL: ' "$REMEDIATE_OUT")" -eq 9 ]
+    [[ "$output" == *"10 step(s) marked MANUAL were not run"* ]]
+    [ "$(grep -c '^# MANUAL: ' "$REMEDIATE_OUT")" -eq 10 ]
 }
 
 @test "remediate: ordinary commands are not held back as MANUAL" {

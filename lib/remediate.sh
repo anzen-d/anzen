@@ -22,6 +22,9 @@ _remedy_manual_reason() {
     elif [[ "$cmd" == *sshd_config* ]] \
       && [[ "$cmd" =~ (Port[[:space:]]+[0-9]|PasswordAuthentication[[:space:]]+no|PermitRootLogin[[:space:]]+no|AllowUsers|AllowGroups|DenyUsers) ]]; then
         echo "changes who can log in over SSH, which can lock you out"
+    elif [[ "$cmd" == *hosts.deny* ]]; then
+        # Debian/Ubuntu sshd is built with TCP wrappers (libwrap)
+        echo "denies network logins through TCP wrappers, which can lock you out of SSH"
     fi
 }
 

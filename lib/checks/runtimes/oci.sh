@@ -46,10 +46,11 @@ _oci_daemon_checks() {
             remedy "# installed: $(_q "$dver"), plugin(s): $(_q "$authz") — update Docker Engine to 29.3.1 or later (a distribution package may carry the fix under an older number)"
         fi
 
+        # Docker Content Trust is retired (Notary v1 at notary.docker.io shuts down
+        # 2026-12-08): with it on, pulls of unsigned tags fail. INFO, no remedy
         [ "${DOCKER_CONTENT_TRUST:-0}" = "1" ] \
             && ok "DOCKER_CONTENT_TRUST=1  [CIS 4.5]" \
-            || { warn "DOCKER_CONTENT_TRUST not set  [CIS 4.5]"
-                 remedy "export DOCKER_CONTENT_TRUST=1  # add to /etc/environment"; }
+            || info "DOCKER_CONTENT_TRUST not set  [CIS 4.5]"
         ;;
 
     podman)
