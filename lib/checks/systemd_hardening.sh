@@ -38,10 +38,11 @@ run_systemd_hardening_check() {
         local missing=()
         for opt in "${hardening_opts[@]}"; do
             val=$(systemctl show "$svc" --property="$opt" 2>/dev/null | cut -d= -f2-)
-            # NoNewPrivileges=yes, PrivateTmp=yes, ProtectSystem=full/strict, ProtectHome=yes/read-only
+            # NoNewPrivileges=yes, PrivateTmp=yes/disconnected, ProtectSystem=full/strict, ProtectHome=yes/read-only
+            # (systemd.exec(5): PrivateTmp= takes a boolean or "disconnected", which DynamicUser= implies)
             case "$opt" in
                 NoNewPrivileges)   [ "$val" != "yes" ] && missing+=("$opt") ;;
-                PrivateTmp)        [ "$val" != "yes" ] && missing+=("$opt") ;;
+                PrivateTmp)        [[ "$val" =~ ^(yes|disconnected)$ ]] || missing+=("$opt") ;;
                 ProtectSystem)     [[ "$val" =~ ^(full|strict)$ ]] || missing+=("$opt") ;;
                 ProtectHome)       [[ "$val" =~ ^(yes|read-only)$ ]] || missing+=("$opt") ;;
                 RestrictAddressFamilies) [ -z "$val" ] || [ "$val" = "RestrictAddressFamilies=" ] && missing+=("$opt") ;;

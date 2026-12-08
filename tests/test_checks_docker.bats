@@ -49,6 +49,15 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
     ! grep -q '9000/tcp' "$FINDINGS_FILE"
 }
 
+@test "docker: cap_add NET_RAW is Docker's default, not flagged; Podman leaves it out, so it is" {
+    sed -i 's/cap=CAP_SYS_ADMIN/cap=CAP_NET_RAW/' "$BATS_TEST_TMPDIR/bin/docker"
+    _oci_container_checks docker >/dev/null
+    ! grep -q 'adds powerful capabilities' "$FINDINGS_FILE"
+    cp "$BATS_TEST_TMPDIR/bin/docker" "$BATS_TEST_TMPDIR/bin/podman"
+    _oci_container_checks podman >/dev/null
+    grep -q $'^WARN\t.*web adds powerful capabilities: NET_RAW' "$FINDINGS_FILE"
+}
+
 @test "docker: published port with ufw active is a WARN about the bypass" {
     printf '#!/bin/sh\necho "Status: active"\n' > "$BATS_TEST_TMPDIR/bin/ufw"
     _oci_container_checks docker >/dev/null

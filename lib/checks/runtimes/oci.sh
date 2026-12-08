@@ -150,6 +150,9 @@ _oci_container_checks() {
             case $line in
                 cap=*)
                     cap=${line#cap=}; cap=${cap#CAP_}
+                    # Docker keeps NET_RAW by default, so cap_add NET_RAW adds nothing there
+                    # (Podman's containers.conf default leaves it out)
+                    [ "$rt" = docker ] && [ "$cap" = NET_RAW ] && continue
                     case $cap in
                         ALL|SYS_ADMIN|SYS_MODULE|SYS_RAWIO|SYS_PTRACE|DAC_READ_SEARCH) bad_caps+=" $cap" ;;
                         NET_ADMIN|NET_RAW|SYS_TIME|BPF|PERFMON|SYS_BOOT) warn_caps+=" $cap" ;;

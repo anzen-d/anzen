@@ -355,3 +355,26 @@ _ondemand() {
     MODDIS=1 _ondemand ""
     [ ! -s "$FINDINGS_FILE" ]
 }
+
+@test "systemd: PrivateTmp=disconnected counts as set, PrivateTmp=no does not" {
+    # shellcheck disable=SC2329
+    systemctl() {
+        case "$1" in
+            list-units) echo "app.service loaded active running App" ;;
+            show) case "$3" in
+                      --property=NoNewPrivileges) echo "NoNewPrivileges=yes" ;;
+                      --property=PrivateTmp) echo "PrivateTmp=$PTMP" ;;
+                      --property=ProtectSystem) echo "ProtectSystem=strict" ;;
+                      --property=ProtectHome) echo "ProtectHome=yes" ;;
+                      --property=User) echo "User=app" ;;
+                      *) echo "${3#--property=}=" ;;
+                  esac ;;
+        esac
+    }
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/checks/systemd_hardening.sh"
+    PTMP=disconnected run_systemd_hardening_check > /dev/null
+    ! grep -q 'missing hardening' "$FINDINGS_FILE"
+    PTMP=no run_systemd_hardening_check > /dev/null
+    grep -q $'^WARN\tSystemd Hardening\tapp.service missing hardening: PrivateTmp RestrictAddressFamilies CapabilityBoundingSet' "$FINDINGS_FILE"
+}
