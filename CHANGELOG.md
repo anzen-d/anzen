@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Nine more lessons (32 in all): distrusted certificate authority in a trust
+  store, vulnerable package or program on the host (Go programs and old kernel
+  packages included), service without systemd sandboxing, container image
+  built long ago, loose SSH server settings (forwarding, MaxAuthTries,
+  LoginGraceTime, ClientAliveInterval, AllowUsers), kernel module the host may
+  not need, kernel settings weaker than recommended (sysctl, kexec, IP
+  forwarding), container with extra kernel capabilities and changes since the
+  last run. Each was checked against the software's own documentation.
+
+### Fixed
+- The `usb-storage` remedy overwrote `/etc/modprobe.d/anzen-blacklist.conf`
+  (`>`), dropping the module lines that earlier remedies of the same run had
+  added. It now appends, like the others.
+
 ## [0.33.1] - 2026-12-07
 
 ### Fixed
