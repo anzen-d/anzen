@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-09
+
 ### Added
 - Nine more lessons (32 in all): distrusted certificate authority in a trust
   store, vulnerable package or program on the host (Go programs and old kernel
