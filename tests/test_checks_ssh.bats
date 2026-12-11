@@ -78,7 +78,7 @@ _check() {
 @test "ssh: OpenSSH default MACs are no WARN, md5 and -96 MACs are" {
     SAFE+=$'\nciphers aes128-ctr\nkexalgorithms curve25519-sha256'
     _check "macs umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1"
-    ! grep -q "weak MACs" "$FINDINGS_FILE"
+    [ "$(grep -c "weak MACs" "$FINDINGS_FILE")" -eq 0 ]
     for m in hmac-md5 hmac-sha1-96; do
         : > "$FINDINGS_FILE"
         _check "macs hmac-sha2-256,$m"
@@ -218,7 +218,7 @@ _sshole() {
     CVER=9.7_p1-r5 CPW=yes _oci_sshole_checks docker > /dev/null
     grep -q $'^FAIL\tContainer Security\tContainer web: OpenSSH password bypass SSHole (CVE-2026-123158).*no password set (1)' "$FINDINGS_FILE"
     grep -q 'pull or rebuild the image of web' "$FINDINGS_FILE"
-    ! grep -q 'Container db' "$FINDINGS_FILE"
+    [ "$(grep -c 'Container db' "$FINDINGS_FILE")" -eq 0 ]
     grep -q $'^INFO\t.*Containers running an SSH server: 1' "$FINDINGS_FILE"
     : > "$FINDINGS_FILE"
     CVER=9.7_p1-r5 CPW=no _oci_sshole_checks docker > /dev/null
