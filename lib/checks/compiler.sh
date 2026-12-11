@@ -66,14 +66,15 @@ run_compiler_check() {
         ok "No packet capture tools found"
     fi
 
-    # Check for world-executable interpreters in unusual locations
+    # Interpreters copied into temp locations: executables only, so data
+    # files such as node_modules/.../ruby.js are not reported
     local suspicious_interp=0
     while IFS= read -r f; do
         warn "Interpreter in unusual location: $f"
         suspicious_interp=$((suspicious_interp+1))
     done < <(find /tmp /var/tmp /dev/shm -type f \
         \( -name "python*" -o -name "perl*" -o -name "ruby*" -o -name "php*" -o -name "nc" -o -name "ncat" \) \
-        2>/dev/null | head -5)
+        -perm /111 2>/dev/null | head -5)
 
     [ "$suspicious_interp" -eq 0 ] && ok "No suspicious interpreters in temp locations"
 
