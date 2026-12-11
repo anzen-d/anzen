@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- "Interpreter in unusual location" listed any file in /tmp, /var/tmp or
+  /dev/shm whose name starts with python, perl, ruby or php, such as
+  node_modules/.../ruby.js. It now lists executable files only.
+- "Potentially weak MACs" fired on the stock sshd of Debian and Ubuntu,
+  because the OpenSSH default list holds hmac-sha1 and umac-64. It now fires
+  only for MACs outside that list (MD5-based, truncated -96, hmac-ripemd160).
+
 ## [0.34.0] - 2026-12-09
 
 ### Added

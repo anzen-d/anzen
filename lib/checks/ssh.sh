@@ -344,7 +344,9 @@ run_ssh_check() {
             fail "Weak ciphers in SSH config: $CIPHERS"
             remedy "sed -i '1i Ciphers aes256-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-gcm@openssh.com' /etc/ssh/sshd_config && $(_sshd_reload)"
         fi
-        if echo "$MACS" | grep -qiE "md5|sha1$|umac-64@"; then
+        # Only MACs outside OpenSSH's own default list (sshd_config(5)): hmac-sha1
+        # and umac-64 are in it, so a stock Ubuntu/Debian sshd stays quiet
+        if echo "$MACS" | grep -qiE "md5|-96|ripemd"; then
             warn "Potentially weak MACs: $MACS"
         fi
     else

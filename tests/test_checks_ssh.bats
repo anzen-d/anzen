@@ -75,6 +75,17 @@ _check() {
     grep -q "^FAIL	SSH Configuration	Weak ciphers in SSH config" "$FINDINGS_FILE"
 }
 
+@test "ssh: OpenSSH default MACs are no WARN, md5 and -96 MACs are" {
+    SAFE+=$'\nciphers aes128-ctr\nkexalgorithms curve25519-sha256'
+    _check "macs umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1"
+    ! grep -q "weak MACs" "$FINDINGS_FILE"
+    for m in hmac-md5 hmac-sha1-96; do
+        : > "$FINDINGS_FILE"
+        _check "macs hmac-sha2-256,$m"
+        grep -q "^WARN	SSH Configuration	Potentially weak MACs: hmac-sha2-256,$m" "$FINDINGS_FILE"
+    done
+}
+
 @test "_ssh_val uses sshd -T over raw file when available" {
     # sshd -T correctly reflects effective defaults even for commented settings
     # This test verifies _ssh_val prefers compiled output
