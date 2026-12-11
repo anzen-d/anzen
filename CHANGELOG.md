@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Two more lessons (57 in all): a well-known port where another program
+  answers (open ports and the local pentest), and the world-writable scan
+  that stopped at WW_FILE_CAP.
+
 ### Fixed
 - "Interpreter in unusual location" listed any file in /tmp, /var/tmp or
   /dev/shm whose name starts with python, perl, ruby or php, such as
