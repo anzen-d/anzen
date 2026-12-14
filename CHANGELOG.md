@@ -6,22 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-14
+
 ### Added
 - Two more lessons (57 in all): a well-known port where another program
   answers (open ports and the local pentest), and the world-writable scan
   that stopped at WW_FILE_CAP.
-
-### Fixed
-- "Interpreter in unusual location" listed any file in /tmp, /var/tmp or
-  /dev/shm whose name starts with python, perl, ruby or php, such as
-  node_modules/.../ruby.js. It now lists executable files only.
-- "Potentially weak MACs" fired on the stock sshd of Debian and Ubuntu,
-  because the OpenSSH default list holds hmac-sha1 and umac-64. It now fires
-  only for MACs outside that list (MD5-based, truncated -96, hmac-ripemd160).
-
-## [0.34.0] - 2026-12-09
-
-### Added
 - Nine more lessons (32 in all): distrusted certificate authority in a trust
   store, vulnerable package or program on the host (Go programs and old kernel
   packages included), service without systemd sandboxing, container image
@@ -55,6 +45,12 @@ All notable changes to this project are documented here. The format follows
   `pam-auth-update --enable faillock` had nothing to enable.
 
 ### Fixed
+- "Interpreter in unusual location" listed any file in /tmp, /var/tmp or
+  /dev/shm whose name starts with python, perl, ruby or php, such as
+  node_modules/.../ruby.js. It now lists executable files only.
+- "Potentially weak MACs" fired on the stock sshd of Debian and Ubuntu,
+  because the OpenSSH default list holds hmac-sha1 and umac-64. It now fires
+  only for MACs outside that list (MD5-based, truncated -96, hmac-ripemd160).
 - "adds powerful capabilities: NET_RAW" is no longer reported for Docker
   containers: Docker keeps NET_RAW in its default capability set, so
   `cap_add: NET_RAW` adds nothing. Under Podman, whose default set leaves
