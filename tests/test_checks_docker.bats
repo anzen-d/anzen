@@ -43,7 +43,7 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
     grep -q $'^FAIL\t.*web shares the host PID namespace' "$FINDINGS_FILE"
     grep -q $'^WARN\t.*web runs without a seccomp profile' "$FINDINGS_FILE"
     grep -q $'^WARN\t.*Secrets in environment variables of web: POSTGRES_PASSWORD (readable' "$FINDINGS_FILE"
-    ! grep -q 'hunter2\|TOKENIZERS\|DB_PASSWORD_FILE' "$FINDINGS_FILE"
+    ! grep -q 'hunter2\|TOKENIZERS\|DB_PASSWORD_FILE' "$FINDINGS_FILE" || false
     # Without an active host firewall: INFO, loopback-bound port not listed
     grep -q $'^INFO\t.*web publishes 8080/tcp on all interfaces' "$FINDINGS_FILE"
     ! grep -q '9000/tcp' "$FINDINGS_FILE"
@@ -52,7 +52,7 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
 @test "docker: cap_add NET_RAW is Docker's default, not flagged; Podman leaves it out, so it is" {
     sed -i 's/cap=CAP_SYS_ADMIN/cap=CAP_NET_RAW/' "$BATS_TEST_TMPDIR/bin/docker"
     _oci_container_checks docker >/dev/null
-    ! grep -q 'adds powerful capabilities' "$FINDINGS_FILE"
+    ! grep -q 'adds powerful capabilities' "$FINDINGS_FILE" || false
     cp "$BATS_TEST_TMPDIR/bin/docker" "$BATS_TEST_TMPDIR/bin/podman"
     _oci_container_checks podman >/dev/null
     grep -q $'^WARN\t.*web adds powerful capabilities: NET_RAW' "$FINDINGS_FILE"

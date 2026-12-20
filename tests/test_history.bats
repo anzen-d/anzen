@@ -143,7 +143,7 @@ JSON
     section "SSH"; fail 'quote " back\slash <b>'; history_store "$HIST" good <(generate_json_report /dev/stdout) >/dev/null
     run generate_dashboard "$HIST" "$HIST/index.html"
     [[ "$output" == *"skipping $HIST/evil/"* ]]
-    ! grep -q onerror "$HIST/index.html"
+    ! grep -q onerror "$HIST/index.html" || false
     grep -q '"hostname": "' "$HIST/index.html"
     # Reports of all three editions stay accepted
     generate_dashboard "$ANZEN_DIR/docs/demo/history" "$HIST/demo.html" 2>"$HIST/err"

@@ -53,7 +53,7 @@ SH
     chmod +x "$T/ssh2"
     ANZEN_SSH="$T/ssh2" run "$ANZEN_DIR/anzen.sh" --config="$T/c.conf" --remote=h1 --check=kernel --quiet --no-color
     grep -q '^DISK_WARN_PCT=71$' "$T/shipped.conf"
-    ! grep -q 'NOTIFY\|HISTORY\|DASHBOARD' "$T/shipped.conf"
+    ! grep -q 'NOTIFY\|HISTORY\|DASHBOARD' "$T/shipped.conf" || false
     [ -z "$(ls -d /tmp/anzen.* 2>/dev/null)" ] || ! ls -d /tmp/anzen.*/anzen.sh 2>/dev/null | grep -q .
 }
 

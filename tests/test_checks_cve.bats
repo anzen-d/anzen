@@ -71,7 +71,7 @@ kev_rows() {
     _cve_report "host" "x %s" < <(kev_rows) >/dev/null
     grep -q $'^FAIL\t.*sudo 1.9.5 in host: ACTIVELY EXPLOITED CVE-2025-1111 (CISA KEV, due 2025-04-22, used by ransomware) — 1 MEDIUM' "$FINDINGS_FILE"
     # The non-KEV MEDIUM is below CVE_SEVERITY and stays out
-    ! grep -q CVE-2025-2222 "$FINDINGS_FILE"
+    ! grep -q CVE-2025-2222 "$FINDINGS_FILE" || false
     [ "$_CVE_N" -eq 2 ]
     rm -f "$_KEV_FILE"
 }
@@ -138,6 +138,6 @@ fix_first_findings() {
     _KEV_FILE=/dev/null
     boot=$(mktemp -d); touch "$boot/vmlinuz-6.8.0-142-generic" "$boot/vmlinuz-6.8.0-145-generic"
     ANZEN_BOOT_DIR=$boot ANZEN_RUNNING_KERNEL=6.8.0-142-generic _cve_fix_first >/dev/null
-    ! grep -q "Reboot into" "$FINDINGS_FILE"
+    ! grep -q "Reboot into" "$FINDINGS_FILE" || false
     rm -rf "$boot"
 }

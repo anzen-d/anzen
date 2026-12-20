@@ -369,7 +369,7 @@ print(len(rows))' "$REPORT_OUT"
 @test "lessons: _lessons_js is valid JSON and cannot end the script block" {
     printf 'Demo|X\t"q"\\\\.\tT</script><script>alert(1)\twhy\trisk\techo "x"\n# c\nshort\tline\n' > "$BATS_TEST_TMPDIR/l.tsv"
     ANZEN_LESSONS_FILE="$BATS_TEST_TMPDIR/l.tsv" _lessons_js > "$REPORT_OUT"
-    ! grep -q '</script>' "$REPORT_OUT"
+    ! grep -q '</script>' "$REPORT_OUT" || false
     run python3 -c '
 import json, sys
 d = json.load(open(sys.argv[1]))

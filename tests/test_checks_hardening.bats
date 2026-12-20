@@ -70,7 +70,7 @@ _services() {
     # shellcheck disable=SC1091
     source "$ANZEN_DIR/lib/checks/services.sh"
     ss() { printf 'h\n'; printf 'LISTEN 0 0 %s *:*\n' "[::1]:6379" "127.0.0.1:6379"; }
-    ! _svc_public_tcp 6379
+    ! _svc_public_tcp 6379 || false
     [ "$(_svc_probe_addr 6379)" = "::1" ]
     ss() { printf 'h\n'; printf 'LISTEN 0 0 %s *:*\n' "0.0.0.0:11211" "[::]:11211"; }
     _svc_public_tcp 11211
@@ -135,8 +135,8 @@ _services() {
     source "$ANZEN_DIR/lib/checks/services.sh"
     _svc_probe() { printf -- '-NOAUTH\r\n'; }
     _services
-    ! grep -q "Redis (6379) exposed" "$FINDINGS_FILE"
-    ! grep -q "PostgreSQL listening on 0.0.0.0" "$FINDINGS_FILE"
+    ! grep -q "Redis (6379) exposed" "$FINDINGS_FILE" || false
+    ! grep -q "PostgreSQL listening on 0.0.0.0" "$FINDINGS_FILE" || false
     grep -q "^OK	.*PostgreSQL bound to localhost" "$FINDINGS_FILE"
 }
 
@@ -158,7 +158,7 @@ _services() {
     curl() { printf 'ARGS %s\n' "$*" >> "$T/curl"; printf 'STDIN %s\n' "$(cat)" >> "$T/curl"; }
     NOTIFY_NTFY_URL="https://ntfy.example/topic" NOTIFY_NTFY_TOKEN="tk_secret" _notify 1 80 "" h
     HEARTBEAT_URL="https://kuma.example/api/push/pushsecret" heartbeat
-    ! grep "^ARGS" "$T/curl" | grep -qE "tk_secret|pushsecret"
+    ! grep "^ARGS" "$T/curl" | grep -qE "tk_secret|pushsecret" || false
     grep -q '^STDIN url = "https://ntfy.example/topic"' "$T/curl"
     grep -q 'header = "Authorization: Bearer tk_secret"' "$T/curl"
     grep -q 'url = "https://kuma.example/api/push/pushsecret"' "$T/curl"
@@ -374,7 +374,7 @@ _ondemand() {
     # shellcheck disable=SC1091
     source "$ANZEN_DIR/lib/checks/systemd_hardening.sh"
     PTMP=disconnected run_systemd_hardening_check > /dev/null
-    ! grep -q 'missing hardening' "$FINDINGS_FILE"
+    ! grep -q 'missing hardening' "$FINDINGS_FILE" || false
     PTMP=no run_systemd_hardening_check > /dev/null
     grep -q $'^WARN\tSystemd Hardening\tapp.service missing hardening: PrivateTmp RestrictAddressFamilies CapabilityBoundingSet' "$FINDINGS_FILE"
 }

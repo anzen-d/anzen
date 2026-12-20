@@ -174,7 +174,7 @@ _api() {
     grep -q ' \./anzen\.sh$' "$T/list"
     grep -q ' \./lib/agent\.sh$' "$T/list"
     # Root-owned in the archive, whoever owns the controller's copy
-    ! awk '{ print $2 }' "$T/list" | grep -vq '^0/0$\|^root/root$'
+    ! awk '{ print $2 }' "$T/list" | grep -vq '^0/0$\|^root/root$' || false
     [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/nothing")" = 404 ]
     # No key header: refused before the body is read
     [ "$(curl -s -o /dev/null -w '%{http_code}' --data-binary @"$T/boot.sh" "$URL/report")" = 403 ]
@@ -185,7 +185,7 @@ _api() {
     [ "$(curl -s -o /dev/null -w '%{http_code}' "$ADMIN/api/state")" = 401 ]
     [ "$(curl -s -o "$T/page" -w '%{http_code}' -d token=wrong "$ADMIN/login")" = 401 ]
     grep -q 'data-view="login" data-csrf=""' "$T/page"
-    ! grep -q "$(cat "$T/state/admin.token")" "$T/page"
+    ! grep -q "$(cat "$T/state/admin.token")" "$T/page" || false
     curl -s -D "$T/head" -o /dev/null "$ADMIN/"
     grep -qi "^content-security-policy: default-src 'none'; script-src 'nonce-" "$T/head"
 
