@@ -43,3 +43,9 @@ Changes Since Last Run	.	NIST CM-3
 System Information	reboot|restart	NIST SI-2; CIS 7.3
 Management & Profiles	.	NIST CM-8; CIS 1.1
 Screen Lock	.	NIST AC-11; CIS 4.3
+Proxmox VE	second factor	NIST IA-2(1); CIS 6.5
+Proxmox VE	backup job	NIST CP-9; CIS 11.2
+Proxmox VE	firewall|client address	NIST SC-7, AC-17; CIS 4.4
+Proxmox VE	api token|privileged	NIST AC-6; CIS 5.4
+Proxmox VE	repository	NIST SI-2; CIS 7.3
+Proxmox VE	.	NIST CM-6

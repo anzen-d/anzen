@@ -28,7 +28,7 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
             "run_${name}_check" > /dev/null
         )
     done
-    ! grep -qE "^(FAIL|WARN)	" "$FINDINGS_FILE"
+    [ "$(grep -cE "^(FAIL|WARN)	" "$FINDINGS_FILE")" -eq 0 ]
 }
 
 @test "backup_age: fresh, stale, missing and malformed entries" {
@@ -99,8 +99,8 @@ _npm_host() {
     NPM_DATA_DIR="$T/npm" NPM_PUBLIC_HOSTS="*.example.com" run_nginx_proxy_manager_check > /dev/null
     grep -q "^WARN	.*Proxy host open.lan.example has no access list" "$FINDINGS_FILE"
     grep -q "^WARN	.*Proxy host off.lan.example has no access list" "$FINDINGS_FILE"
-    ! grep -qE "(acl|sso|nossl|noforce).lan.example has no access" "$FINDINGS_FILE"
-    ! grep -q "www.example.com" "$FINDINGS_FILE"
+    [ "$(grep -cE "(acl|sso|nossl|noforce).lan.example has no access" "$FINDINGS_FILE")" -eq 0 ]
+    [ "$(grep -c "www.example.com" "$FINDINGS_FILE")" -eq 0 ]
     grep -q "^WARN	.*nossl.lan.example serves plain HTTP only" "$FINDINGS_FILE"
     grep -q "^WARN	.*noforce.lan.example does not force HTTPS" "$FINDINGS_FILE"
     grep -q "^INFO	.*7 proxy hosts, 1 public by NPM_PUBLIC_HOSTS, 2 without access control" "$FINDINGS_FILE"
@@ -113,7 +113,7 @@ _npm_host() {
     ss() { printf 'h\nLISTEN 0 0 192.0.2.10:81 0.0.0.0:*\n'; }
     _npm_host 1 acl.lan.example $'listen 443 ssl;\n    include conf.d/include/force-ssl.conf;\n  deny all;'
     NPM_DATA_DIR="$T/npm" run_nginx_proxy_manager_check > /dev/null
-    ! grep -q "admin UI port 81" "$FINDINGS_FILE"
+    [ "$(grep -c "admin UI port 81" "$FINDINGS_FILE")" -eq 0 ]
 }
 
 @test "nginx_proxy_manager: wrong NPM_DATA_DIR is a WARN" {
@@ -121,4 +121,102 @@ _npm_host() {
     source "$ANZEN_DIR/plugins/nginx_proxy_manager.sh"
     NPM_DATA_DIR="$T/nope" run_nginx_proxy_manager_check > /dev/null
     grep -q "^WARN	.*No proxy hosts under $T/nope" "$FINDINGS_FILE"
+}
+
+
+# ── proxmox ──────────────────────────────────────────────────────────────
+# pvesh stub: answers "pvesh get PATH ... --output-format json" from $T/pve/
+_pve_stub() {
+    mkdir -p "$T/pve"
+    pvesh() {
+        local f
+        f="$T/pve/$(printf '%s' "$2" | tr '/' '_').json"
+        [ -f "$f" ] && cat "$f"
+    }
+}
+_pve_file() { mkdir -p "$T/pve"; printf '%s' "$2" > "$T/pve/$(printf '%s' "$1" | tr '/' '_').json"; }
+
+@test "proxmox: second factor, tokens, firewall, web UI, backups, privileged CT, repositories" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/plugins/proxmox.sh"
+    _pve_stub
+    ss() { printf 'h\nLISTEN 0 0 *:8006 *:*\n'; }
+    _pve_file /access/users '[
+      {"userid":"root@pam","enable":1,"realm-type":"pam","tokens":[{"tokenid":"ci","privsep":0},{"tokenid":"mon","privsep":1}]},
+      {"userid":"alice@pve","enable":1,"realm-type":"pve"},
+      {"userid":"bob@pve","realm-type":"pve"},
+      {"userid":"carol@sso","enable":1,"realm-type":"openid"},
+      {"userid":"dave@pam","enable":0,"realm-type":"pam"},
+      {"userid":"erin@corp","enable":1,"realm-type":"ldap"}]'
+    _pve_file /access/tfa '[
+      {"userid":"alice@pve","entries":[{"type":"totp","id":"t1"}]},
+      {"userid":"bob@pve","entries":[{"type":"recovery","id":"r"},{"type":"webauthn","id":"w","enable":0}]}]'
+    _pve_file /access/domains/pam '{"type":"pam"}'
+    _pve_file /access/domains/pve '{"type":"pve"}'
+    _pve_file /access/domains/corp '{"type":"ldap","tfa":"type=oath"}'
+    _pve_file /cluster/firewall/options '{"digest":"x"}'
+    _pve_file /cluster/backup-info/not-backed-up '[{"type":"qemu","vmid":104}]'
+    _pve_file /cluster/status '[{"type":"cluster","name":"c"},{"type":"node","name":"n1","local":1}]'
+    _pve_file /nodes/n1/lxc '[{"vmid":103,"name":"dns"},{"vmid":105,"name":"old"}]'
+    _pve_file /nodes/n1/lxc/103/config '{"unprivileged":1}'
+    _pve_file /nodes/n1/lxc/105/config '{"hostname":"old"}'
+    _pve_file /nodes/n1/apt/repositories '{"files":[{"path":"/etc/apt/sources.list.d/ceph.list","repositories":[{"Enabled":1}]},{"path":"/etc/apt/sources.list.d/old.list","repositories":[{"Enabled":1},{"Enabled":0}]}],
+      "infos":[{"kind":"origin","message":"Debian","path":"/etc/apt/sources.list","index":0},{"kind":"warning","message":"old suite '"'bookworm'"' configured!","path":"/etc/apt/sources.list.d/ceph.list","index":0},{"kind":"warning","message":"old suite '"'bullseye'"' configured!","path":"/etc/apt/sources.list.d/old.list","index":1}],
+      "standard-repos":[{"handle":"enterprise","name":"Enterprise","status":1},{"handle":"no-subscription","name":"No-Subscription","status":1},{"handle":"ceph-squid-enterprise","name":"Ceph Squid Enterprise","status":0}]}'
+    _pve_file /nodes/n1/subscription '{"status":"notfound"}'
+    ANZEN_PVEPROXY_DEFAULTS="$T/nope" run_proxmox_check > /dev/null
+
+    grep -q "^WARN	.*user root@pam has no second factor" "$FINDINGS_FILE"
+    grep -q "^WARN	.*user bob@pve has no second factor" "$FINDINGS_FILE"
+    [ "$(grep -cE "(alice@pve|carol@sso|dave@pam|erin@corp) has no second factor" "$FINDINGS_FILE")" -eq 0 ]
+    grep -q "^WARN	.*API token root@pam!ci has all privileges" "$FINDINGS_FILE"
+    [ "$(grep -c "root@pam!mon" "$FINDINGS_FILE")" -eq 0 ]
+    grep -q "^WARN	.*datacenter firewall is off" "$FINDINGS_FILE"
+    grep -q "^WARN	.*web interface (port 8006) accepts every client address" "$FINDINGS_FILE"
+    grep -q "^WARN	.*guest 104 (qemu) is in no backup job" "$FINDINGS_FILE"
+    grep -q "^WARN	.*container 105 is privileged" "$FINDINGS_FILE"
+    [ "$(grep -c "container 103 " "$FINDINGS_FILE")" -eq 0 ]
+    grep -q "^WARN	.*APT repository /etc/apt/sources.list.d/ceph.list: old suite 'bookworm' configured!" "$FINDINGS_FILE"
+    grep -q "^WARN	.*Enterprise repository is on without an active subscription" "$FINDINGS_FILE"
+    [ "$(grep -c "Ceph Squid Enterprise repository" "$FINDINGS_FILE")" -eq 0 ]
+    [ "$(grep -c "bullseye" "$FINDINGS_FILE")" -eq 0 ]
+    # every remedy is advice only
+    [ -z "$(cut -f5 "$FINDINGS_FILE" | grep -v '^$' | grep -v '^#')" ]
+}
+
+@test "proxmox: a well-set node gives OK lines and no warnings" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/plugins/proxmox.sh"
+    _pve_stub
+    ss() { printf 'h\nLISTEN 0 0 *:8006 *:*\n'; }
+    _pve_file /access/users '[{"userid":"root@pam","enable":1,"realm-type":"pam","tokens":[{"tokenid":"mon","privsep":1}]},{"userid":"x@sso","enable":1,"realm-type":"openid"}]'
+    _pve_file /access/tfa '[{"userid":"root@pam","entries":[{"type":"webauthn","id":"w","enable":1}]}]'
+    _pve_file /cluster/firewall/options '{"enable":1}'
+    _pve_file /cluster/backup-info/not-backed-up '[]'
+    _pve_file /cluster/status '[{"type":"node","name":"n1","local":1}]'
+    _pve_file /nodes/n1/lxc '[]'
+    _pve_file /nodes/n1/apt/repositories '{"infos":[],"standard-repos":[{"handle":"enterprise","name":"Enterprise","status":1}]}'
+    _pve_file /nodes/n1/subscription '{"status":"Active"}'
+    ANZEN_PVEPROXY_DEFAULTS="$T/nope" run_proxmox_check > /dev/null
+    [ "$(grep -cE "^(FAIL|WARN)	" "$FINDINGS_FILE")" -eq 0 ]
+    grep -q "^OK	.*Every Proxmox VE password login has a second factor" "$FINDINGS_FILE"
+    grep -q "^OK	.*datacenter firewall is on" "$FINDINGS_FILE"
+    grep -q "^OK	.*Every Proxmox VE guest is in a backup job" "$FINDINGS_FILE"
+}
+
+@test "proxmox: ALLOW_FROM in /etc/default/pveproxy silences the web interface warning; unreadable API is a WARN" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/plugins/proxmox.sh"
+    _pve_stub
+    ss() { printf 'h\nLISTEN 0 0 *:8006 *:*\n'; }
+    _pve_file /access/users '[]'
+    printf 'ALLOW_FROM="192.0.2.0/24"\nDENY_FROM="all"\n' > "$T/pveproxy"
+    ANZEN_PVEPROXY_DEFAULTS="$T/pveproxy" run_proxmox_check > /dev/null
+    grep -q "datacenter firewall is off" "$FINDINGS_FILE"
+    [ "$(grep -c "web interface" "$FINDINGS_FILE")" -eq 0 ]
+
+    : > "$FINDINGS_FILE"
+    rm "$T/pve/_access_users.json"
+    run_proxmox_check > /dev/null
+    grep -q "^WARN	.*Cannot read the Proxmox VE API" "$FINDINGS_FILE"
 }

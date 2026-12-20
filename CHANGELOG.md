@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `proxmox` plugin for Proxmox VE nodes. It reads the local API with
+  `pvesh` (no token, no network connection) and warns about: pam/pve users
+  without a second factor (OpenID users are skipped; recovery keys alone do
+  not count), API tokens with privilege separation off, the datacenter
+  firewall off, the web interface open to every address (no `ALLOW_FROM` and
+  the firewall off), guests in no backup job, privileged LXC containers, APT
+  repository warnings for enabled entries, and an enterprise repository
+  without an active subscription. Three lessons and control mappings.
+
+### Fixed
+- Tests: 16 `! command` assertions in the middle of bats tests never failed
+  a test (SC2314); they now end in `|| false` or count matches.
+
 ## [0.34.0] - 2026-12-14
 
 ### Added

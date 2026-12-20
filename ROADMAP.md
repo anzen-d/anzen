@@ -21,7 +21,7 @@ Small, self-contained, no deep knowledge of the codebase needed.
   precise for a distro family, or add one where it is missing.
 - **New single checks** in an existing module, for example:
   - `tls`: wildcard certificates reused on many hosts
-- **New plugins** for the [plugin catalogue](plugins/README.md): Proxmox,
+- **New plugins** for the [plugin catalogue](plugins/README.md):
   Home Assistant, Traefik/Caddy, NAS (Synology, TrueNAS)
 - **Windows checks** — `windows/anzen.ps1` is newer and smaller: e.g.
   BitLocker recovery-key escrow to AD/Entra ID, per-user screen saver for every

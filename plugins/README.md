@@ -23,6 +23,7 @@ new versions. To change one, copy it into your
 | `backup_age` | Newest backup file per location is younger than a limit | `BACKUP_AGE_PATHS`, `BACKUP_AGE_DEPTH` |
 | `cert_expiry` | Expiry of certificates served by other hosts (SNI) | `CERT_EXPIRY_HOSTS`, `CERT_EXPIRY_TIMEOUT`, `TLS_WARN_DAYS`, `TLS_FAIL_DAYS` |
 | `nginx_proxy_manager` | Proxy hosts without access control, without HTTPS or Force SSL; admin port 81 exposed | `NPM_DATA_DIR`, `NPM_PUBLIC_HOSTS` |
+| `proxmox` | On a Proxmox VE node, through the local API (`pvesh`, as root): logins without a second factor, API tokens without privilege separation, datacenter firewall off, web interface open to every address, guests in no backup job, privileged containers, APT repository warnings and the enterprise repository without a subscription | none |
 
 A plugin with its settings missing only prints an INFO line, so turning one
 on is harmless.
