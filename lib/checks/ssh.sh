@@ -342,7 +342,9 @@ run_ssh_check() {
         ok "Ciphers/MACs/KexAlgorithms explicitly configured"
         if echo "$CIPHERS" | grep -qiE "arcfour|3des|blowfish|cast|rc4"; then
             fail "Weak ciphers in SSH config: $CIPHERS"
-            remedy "sed -i '1i Ciphers aes256-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-gcm@openssh.com' /etc/ssh/sshd_config && $(_sshd_reload)"
+            # "-" takes the weak ones out of OpenSSH's own list, so clients that
+            # need another default cipher can still connect
+            remedy "sed -i '1i Ciphers -3des-cbc,blowfish-cbc,cast128-cbc,arcfour*' /etc/ssh/sshd_config && $(_sshd_reload)"
         fi
         # Only MACs outside OpenSSH's own default list (sshd_config(5)): hmac-sha1
         # and umac-64 are in it, so a stock Ubuntu/Debian sshd stays quiet
@@ -350,10 +352,9 @@ run_ssh_check() {
             warn "Potentially weak MACs: $MACS"
         fi
     else
-        warn "Ciphers/MACs/KexAlgorithms not explicitly set — using OpenSSH defaults"
-        # One line: remediate.sh prints remedies verbatim, so a "\n" heredoc
-        # never ended and swallowed every later command into sshd_config
-        remedy "sed -i '1i Ciphers aes256-gcm@openssh.com,chacha20-poly1305@openssh.com' /etc/ssh/sshd_config && sed -i '1i MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com' /etc/ssh/sshd_config && sed -i '1i KexAlgorithms curve25519-sha256,diffie-hellman-group16-sha512' /etc/ssh/sshd_config && $(_sshd_reload)"
+        # No remedy: the defaults are the safe choice. A pinned list goes stale
+        # and drops newer algorithms, such as the post-quantum key exchange
+        info "Ciphers/MACs/KexAlgorithms not explicitly set — using OpenSSH defaults"
     fi
 
     # Authorized keys

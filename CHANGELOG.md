@@ -17,6 +17,11 @@ All notable changes to this project are documented here. The format follows
   without an active subscription. Three lessons and control mappings.
 
 ### Fixed
+- SSH: `remediate.sh` no longer pins `Ciphers`, `MACs` and `KexAlgorithms`
+  when they are not set. The pinned list removed the post-quantum key
+  exchange that newer OpenSSH versions use by default. The finding is now
+  INFO without a remedy. The weak cipher remedy removes only the weak ciphers
+  from the OpenSSH default list.
 - Tests: 16 `! command` assertions in the middle of bats tests never failed
   a test (SC2314); they now end in `|| false` or count matches.
 

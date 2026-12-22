@@ -75,6 +75,18 @@ _check() {
     grep -q "^FAIL	SSH Configuration	Weak ciphers in SSH config" "$FINDINGS_FILE"
 }
 
+@test "ssh: the weak cipher remedy keeps the other OpenSSH defaults" {
+    SAFE+=$'\nmacs hmac-sha2-256\nkexalgorithms curve25519-sha256'
+    _check "ciphers aes128-ctr,3des-cbc"
+    grep "Weak ciphers in SSH config" "$FINDINGS_FILE" | grep -qF "1i Ciphers -3des-cbc,"
+}
+
+@test "ssh: OpenSSH default algorithms are INFO and no remedy pins them" {
+    _check "port 2222"
+    grep -q "^INFO	SSH Configuration	Ciphers/MACs/KexAlgorithms not explicitly set" "$FINDINGS_FILE"
+    [ "$(grep -c "1i KexAlgorithms" "$FINDINGS_FILE")" -eq 0 ]
+}
+
 @test "ssh: OpenSSH default MACs are no WARN, md5 and -96 MACs are" {
     SAFE+=$'\nciphers aes128-ctr\nkexalgorithms curve25519-sha256'
     _check "macs umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1"
