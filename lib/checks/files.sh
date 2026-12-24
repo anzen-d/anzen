@@ -127,7 +127,7 @@ run_files_check() {
     if [ -n "$SUID" ]; then
         while IFS= read -r f; do
             warn "Unexpected SUID/SGID binary: $f"
-            remedy "chmod -s $(_q "$f")  # verify this binary doesn't need SUID before removing"
+            remedy "# check first that it does not need SUID (browser sandbox, vendor tool), then: chmod -s $(_q "$f")"
         done <<< "$SUID"
     else
         ok "No unexpected SUID/SGID binaries found"

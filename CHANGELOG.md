@@ -15,6 +15,9 @@ All notable changes to this project are documented here. The format follows
   the firewall off), guests in no backup job, privileged LXC containers, APT
   repository warnings for enabled entries, and an enterprise repository
   without an active subscription. Three lessons and control mappings.
+  Expired users and users without a password are skipped, a firewall that is
+  off only on the node is found, `ALLOW_FROM` without `DENY_FROM="all"` does
+  not count as a limit, and an API path without an answer is INFO.
 
 ### Fixed
 - SSH: `remediate.sh` no longer pins `Ciphers`, `MACs` and `KexAlgorithms`
@@ -22,8 +25,20 @@ All notable changes to this project are documented here. The format follows
   exchange that newer OpenSSH versions use by default. The finding is now
   INFO without a remedy. The weak cipher remedy removes only the weak ciphers
   from the OpenSSH default list.
-- Tests: 16 `! command` assertions in the middle of bats tests never failed
+- SSH: the `MaxAuthTries` remedy sets 4 instead of 3 and is a MANUAL step in
+  `remediate.sh`: every key an ssh-agent offers counts as one try.
+- Network: the rpcbind remedy also disables `rpcbind.socket`, which kept port
+  111 open, and is a MANUAL step. On a host with an NFS mount it is advice only.
+- Files: the remedy for an unexpected SUID binary is advice only. It took the
+  bit from programs that need it, such as a browser sandbox.
+- Tests: 18 `! command` assertions in the middle of bats tests never failed
   a test (SC2314); they now end in `|| false` or count matches.
+
+### Security
+- `anzen.conf`, the accept file, plugins and custom checks are refused when a
+  shared group can write to them, or when another user could replace them
+  through their directory. Before, only world-writable files were refused.
+  The owner's private group, root's group and sticky directories are fine.
 
 ## [0.34.0] - 2026-12-14
 

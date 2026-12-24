@@ -148,7 +148,8 @@
 # ── Custom checks ─────────────────────────────────────────────────────────────
 # Site-specific modules kept outside the anzen tree: <name>.sh defining
 # run_<name>_check, using section/ok/warn/fail/info/remedy like built-in checks.
-# They run as root, so files must be owned by you or root and not world-writable.
+# They run as root, so files must be owned by you or root, and neither the file
+# nor its directory may be writable by a shared group or by everyone.
 # CUSTOM_CHECKS_DIR="/etc/anzen/checks.d"
 
 # Plugins from the catalogue in plugins/ (see plugins/README.md for settings)

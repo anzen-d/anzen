@@ -20,8 +20,10 @@ _remedy_manual_reason() {
       || [[ "$cmd" =~ nft[[:space:]].*policy[[:space:]]+drop ]]; then
         echo "turns on a firewall, which can cut your remote session"
     elif [[ "$cmd" == *sshd_config* ]] \
-      && [[ "$cmd" =~ (Port[[:space:]]+[0-9]|PasswordAuthentication[[:space:]]+no|PermitRootLogin[[:space:]]+no|AllowUsers|AllowGroups|DenyUsers) ]]; then
+      && [[ "$cmd" =~ (Port[[:space:]]+[0-9]|PasswordAuthentication[[:space:]]+no|PermitRootLogin[[:space:]]+no|AllowUsers|AllowGroups|DenyUsers|MaxAuthTries) ]]; then
         echo "changes who can log in over SSH, which can lock you out"
+    elif [[ "$cmd" =~ systemctl[[:space:]]+disable[[:space:]].*rpcbind ]]; then
+        echo "stops rpcbind, which NFSv3 mounts and exports need"
     elif [[ "$cmd" == *hosts.deny* ]]; then
         # Debian/Ubuntu sshd is built with TCP wrappers (libwrap)
         echo "denies network logins through TCP wrappers, which can lock you out of SSH"

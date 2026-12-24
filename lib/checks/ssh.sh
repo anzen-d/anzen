@@ -273,7 +273,9 @@ run_ssh_check() {
     VAL=$(_ssh_val "MaxAuthTries"); VAL=${VAL:-6}
     if [ "$VAL" -gt 4 ] 2>/dev/null; then
         warn "MaxAuthTries: $VAL (recommended: 3)"
-        remedy "sed -i '1i MaxAuthTries 3' /etc/ssh/sshd_config && $(_sshd_reload)"
+        # Each key an ssh-agent offers counts as one try, so a low value can
+        # lock out an admin with several keys: remediate.sh marks it MANUAL
+        remedy "sed -i '1i MaxAuthTries 4' /etc/ssh/sshd_config && $(_sshd_reload)  # 4 is the CIS limit; every key your ssh-agent offers counts as one try"
     else
         ok "MaxAuthTries: $VAL"
     fi

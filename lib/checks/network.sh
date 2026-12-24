@@ -111,6 +111,11 @@ run_network_check() {
 
     if _svc_public_tcp 111; then
         warn "RPC portmapper (111) exposed — disable if NFS not needed"
-        remedy "systemctl disable --now rpcbind && ufw deny 111"
+        if [ -n "$(findmnt -rn -t nfs,nfs4 -o TARGET 2>/dev/null)" ]; then
+            remedy "# NFS is mounted here and NFSv3 needs rpcbind: keep it, and allow port 111 only from the NFS server in the firewall"
+        else
+            # The socket unit starts rpcbind again, so both have to go
+            remedy "systemctl disable --now rpcbind.socket rpcbind.service && ufw deny 111"
+        fi
     fi
 }

@@ -3,9 +3,17 @@
 # Copyright (C) 2026 The Anzen contributors
 # lib/utils.sh — Shared utility functions (sourced early by anzen.sh)
 
-# Succeed only if FILE is owned by the current user (or root) and not world-writable
+# _group_can_write PERMS OWNER GROUP — true if a group other than root or the
+# owner's private group (same name, the default with umask 002) may write
+_group_can_write() {
+    (( 8#$1 & 8#20 )) && [ "$3" != root ] && [ "$3" != "$2" ]
+}
+
+# Succeed only if FILE is owned by the current user (or root) and nobody else
+# can change it: not world-writable, not writable by a shared group, and not in
+# a directory where another user could replace it
 _trusted_file() {
-    local f="$1" owner perms
+    local f="$1" owner perms group dir
     owner=$(stat -c '%U' "$f" 2>/dev/null) || { echo "ERROR: Cannot stat $f" >&2; return 1; }
     perms=$(stat -c '%a' "$f" 2>/dev/null)
     if [ "$owner" != "$(id -un)" ] && [ "$owner" != "root" ]; then
@@ -13,6 +21,20 @@ _trusted_file() {
     fi
     if (( 8#$perms & 2 )); then
         echo "ERROR: '$f' is world-writable — refusing to use it" >&2; return 1
+    fi
+    group=$(stat -c '%G' "$f" 2>/dev/null)
+    if _group_can_write "$perms" "$owner" "$group"; then
+        echo "ERROR: '$f' is writable by group '$group' — refusing to use it" >&2; return 1
+    fi
+    dir=$(dirname "$f")
+    read -r perms owner group < <(stat -L -c '%a %U %G' "$dir" 2>/dev/null)
+    if [ "$owner" != root ] && [ "$owner" != "$(id -un)" ] && [ "$owner" != "$(_invoking_user)" ]; then
+        echo "ERROR: '$dir' owned by '$owner' — refusing to use '$f'" >&2; return 1
+    fi
+    # In a sticky directory such as /tmp only the owner can replace a file
+    if ! (( 8#$perms & 8#1000 )) \
+        && { (( 8#$perms & 2 )) || _group_can_write "$perms" "$owner" "$group"; }; then
+        echo "ERROR: directory '$dir' is writable by other users — refusing to use '$f'" >&2; return 1
     fi
 }
 

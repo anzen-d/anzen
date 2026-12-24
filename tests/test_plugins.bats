@@ -127,7 +127,18 @@ _npm_host() {
 # ── proxmox ──────────────────────────────────────────────────────────────
 # pvesh stub: answers "pvesh get PATH ... --output-format json" from $T/pve/
 _pve_stub() {
-    mkdir -p "$T/pve"
+    mkdir -p "$T/pve" "$T/priv"
+    # sudo would bypass the stubs and ask the real API on a Proxmox VE node
+    _priv() { "$@"; }
+    export ANZEN_PVE_PRIV="$T/priv"
+    printf 'bob:$5$x$y::\nexpired:$5$x$y::\n' > "$T/priv/shadow.cfg"
+    getent() {
+        case "$2" in
+            root) echo 'root:$y$x$y:19000:0:99999:7:::' ;;
+            locked) echo 'locked:!:19000:0:99999:7:::' ;;
+            *) return 2 ;;
+        esac
+    }
     pvesh() {
         local f
         f="$T/pve/$(printf '%s' "$2" | tr '/' '_').json"
@@ -146,6 +157,10 @@ _pve_file() { mkdir -p "$T/pve"; printf '%s' "$2" > "$T/pve/$(printf '%s' "$1" |
       {"userid":"alice@pve","enable":1,"realm-type":"pve"},
       {"userid":"bob@pve","realm-type":"pve"},
       {"userid":"carol@sso","enable":1,"realm-type":"openid"},
+      {"userid":"tokenonly@pve","enable":1,"realm-type":"pve"},
+      {"userid":"expired@pve","enable":1,"expire":1000000000,"realm-type":"pve"},
+      {"userid":"locked@pam","enable":1,"expire":0,"realm-type":"pam"},
+      {"userid":"gone@pam","enable":1,"realm-type":"pam"},
       {"userid":"dave@pam","enable":0,"realm-type":"pam"},
       {"userid":"erin@corp","enable":1,"realm-type":"ldap"}]'
     _pve_file /access/tfa '[
@@ -168,7 +183,7 @@ _pve_file() { mkdir -p "$T/pve"; printf '%s' "$2" > "$T/pve/$(printf '%s' "$1" |
 
     grep -q "^WARN	.*user root@pam has no second factor" "$FINDINGS_FILE"
     grep -q "^WARN	.*user bob@pve has no second factor" "$FINDINGS_FILE"
-    [ "$(grep -cE "(alice@pve|carol@sso|dave@pam|erin@corp) has no second factor" "$FINDINGS_FILE")" -eq 0 ]
+    [ "$(grep -cE "(alice@pve|carol@sso|dave@pam|erin@corp|tokenonly@pve|expired@pve|locked@pam|gone@pam) has no second factor" "$FINDINGS_FILE")" -eq 0 ]
     grep -q "^WARN	.*API token root@pam!ci has all privileges" "$FINDINGS_FILE"
     [ "$(grep -c "root@pam!mon" "$FINDINGS_FILE")" -eq 0 ]
     grep -q "^WARN	.*datacenter firewall is off" "$FINDINGS_FILE"
@@ -210,6 +225,7 @@ _pve_file() { mkdir -p "$T/pve"; printf '%s' "$2" > "$T/pve/$(printf '%s' "$1" |
     _pve_stub
     ss() { printf 'h\nLISTEN 0 0 *:8006 *:*\n'; }
     _pve_file /access/users '[]'
+    _pve_file /cluster/firewall/options '{}'
     printf 'ALLOW_FROM="192.0.2.0/24"\nDENY_FROM="all"\n' > "$T/pveproxy"
     ANZEN_PVEPROXY_DEFAULTS="$T/pveproxy" run_proxmox_check > /dev/null
     grep -q "datacenter firewall is off" "$FINDINGS_FILE"
@@ -219,4 +235,54 @@ _pve_file() { mkdir -p "$T/pve"; printf '%s' "$2" > "$T/pve/$(printf '%s' "$1" |
     rm "$T/pve/_access_users.json"
     run_proxmox_check > /dev/null
     grep -q "^WARN	.*Cannot read the Proxmox VE API" "$FINDINGS_FILE"
+}
+
+@test "proxmox: only DENY_FROM all or POLICY deny limits the web interface" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/plugins/proxmox.sh"
+    _pve_stub
+    ss() { printf 'h\nLISTEN 0 0 *:8006 *:*\n'; }
+    _pve_file /access/users '[]'
+    _pve_file /cluster/firewall/options '{}'
+    _web() {
+        : > "$FINDINGS_FILE"
+        printf "$1" > "$T/pveproxy"
+        ANZEN_PVEPROXY_DEFAULTS="$T/pveproxy" run_proxmox_check > /dev/null
+        grep -c "^WARN	.*accepts every client address" "$FINDINGS_FILE" || true
+    }
+    [ "$(_web 'ALLOW_FROM="192.0.2.0/24"\n')" -eq 1 ]
+    [ "$(_web 'ALLOW_FROM="192.0.2.0/24"\nDENY_FROM="198.51.100.7"\n')" -eq 1 ]
+    [ "$(_web 'DENY_FROM=""\n')" -eq 1 ]
+    [ "$(_web '#DENY_FROM="all"\n')" -eq 1 ]
+    [ "$(_web 'ALLOW_FROM="all"\nDENY_FROM="all"\n')" -eq 1 ]
+    [ "$(_web 'ALLOW_FROM="192.0.2.0/24"\nPOLICY="deny"\n')" -eq 0 ]
+    [ "$(_web "ALLOW_FROM='192.0.2.0/24'\nDENY_FROM='0/0,::/0'  # rest\n")" -eq 0 ]
+}
+
+@test "proxmox: a firewall off on the node alone is a WARN" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/plugins/proxmox.sh"
+    _pve_stub
+    ss() { printf 'h\nLISTEN 0 0 *:8006 *:*\n'; }
+    _pve_file /access/users '[]'
+    _pve_file /cluster/firewall/options '{"enable":1}'
+    _pve_file /cluster/status '[{"type":"node","name":"n1","local":1}]'
+    _pve_file /nodes/n1/firewall/options '{"enable":0}'
+    ANZEN_PVEPROXY_DEFAULTS="$T/nope" run_proxmox_check > /dev/null
+    grep -q "^WARN	.*firewall is off on node n1" "$FINDINGS_FILE"
+    grep -q "^WARN	.*accepts every client address" "$FINDINGS_FILE"
+}
+
+@test "proxmox: API paths without an answer are INFO, never a finding or an OK" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/plugins/proxmox.sh"
+    _pve_stub
+    ss() { printf 'h\nLISTEN 0 0 *:8006 *:*\n'; }
+    _pve_file /access/users '[{"userid":"root@pam","enable":1,"realm-type":"pam"}]'
+    _pve_file /cluster/status '[{"type":"node","name":"n1","local":1}]'
+    _pve_file /nodes/n1/lxc '[{"vmid":103,"name":"dns"}]'
+    _pve_file /nodes/n1/apt/repositories '{"standard-repos":[{"handle":"enterprise","name":"Enterprise","status":1}]}'
+    ANZEN_PVEPROXY_DEFAULTS="$T/nope" run_proxmox_check > /dev/null
+    [ "$(grep -cE "^(FAIL|WARN|OK)	" "$FINDINGS_FILE")" -eq 0 ]
+    [ "$(grep -c "^INFO	.*Could not read" "$FINDINGS_FILE")" -eq 5 ]
 }

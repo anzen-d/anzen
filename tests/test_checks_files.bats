@@ -33,6 +33,8 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
     }
     run_files_check > /dev/null
     grep -q "^WARN	SUID / SGID Binaries	Unexpected SUID/SGID binary: $T/opt/tool	" "$FINDINGS_FILE"
+    # taking the bit away can break a program, so the remedy is advice only
+    grep -q "Unexpected SUID/SGID binary: $T/opt/tool	.*	# check first" "$FINDINGS_FILE"
     [ "$(grep -c containerd "$FINDINGS_FILE")" -eq 0 ]
     grep -qx "/var/lib/containerd" "$T/find.args"
     grep -qx "/var/lib/rancher/k3s/agent/containerd" "$T/find.args"

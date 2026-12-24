@@ -117,8 +117,9 @@ container-security-9bdb5279  2027-01-31  Portainer needs the Docker socket to ma
 Take the ID from any report. Until the date passes, the finding is reported as
 `INFO` with the reason and does not affect the score or exit code. Afterwards it
 returns at its real level, marked "acceptance expired". The date is mandatory,
-so nothing stays accepted forever. The file must be owned by you or root and
-not world-writable — the same rule as `anzen.conf`.
+so nothing stays accepted forever. The file must be owned by you or root, and
+neither the file nor its directory may be writable by a shared group or by
+everyone — the same rule as `anzen.conf`.
 
 ## History & Dashboard
 

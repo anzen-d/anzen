@@ -126,6 +126,37 @@ _load_config() {
     rm -f "$f"
 }
 
+@test "_safe_source_config rejects a file in a directory others can write to, sticky directories excepted" {
+    local d="$BATS_TEST_TMPDIR/open"
+    mkdir "$d"; echo "DISK_WARN_PCT=42" > "$d/c.conf"; chmod 600 "$d/c.conf"
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/utils.sh"
+    chmod 777 "$d"
+    run _safe_source_config "$d/c.conf"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"is writable by other users"* ]]
+    chmod 1777 "$d"
+    run _safe_source_config "$d/c.conf"
+    [ "$status" -eq 0 ]
+}
+
+@test "_trusted_file: a shared group may not write, root and the owner's private group may" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/utils.sh"
+    _group_can_write 664 root staff
+    _group_can_write 2775 alice www-data
+    run _group_can_write 664 root root;    [ "$status" -ne 0 ]
+    run _group_can_write 664 alice alice;  [ "$status" -ne 0 ]
+    run _group_can_write 644 root staff;   [ "$status" -ne 0 ]
+    if [ "$(id -u)" -eq 0 ]; then
+        local f="$BATS_TEST_TMPDIR/g.conf"
+        : > "$f"; chgrp daemon "$f"; chmod 664 "$f"
+        run _trusted_file "$f"
+        [ "$status" -ne 0 ]
+        [[ "$output" == *"writable by group 'daemon'"* ]]
+    fi
+}
+
 @test "_safe_source_config rejects non-existent file" {
     run bash -c "
         ANZEN_DIR='$ANZEN_DIR'

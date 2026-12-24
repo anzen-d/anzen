@@ -133,6 +133,8 @@ teardown() {
     fail "ssh port";       remedy "sed -i 's/^#*Port.*/Port 2222/' /etc/ssh/sshd_config && sshd -t"
     fail "ssh passwords";  remedy "sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config && sshd -t"
     fail "ssh allowusers"; remedy "sed -i '1i AllowUsers admin' /etc/ssh/sshd_config && sshd -t"
+    fail "ssh tries";      remedy "sed -i '1i MaxAuthTries 4' /etc/ssh/sshd_config && sshd -t"
+    fail "rpcbind";        remedy "systemctl disable --now rpcbind.socket rpcbind.service && ufw deny 111"
     fail "hosts.deny";     remedy "echo 'ALL: ALL' >> /etc/hosts.deny  # then whitelist in hosts.allow"
     fail "harmless";       remedy "echo harmless-ran"
     generate_remediate_script "$REMEDIATE_OUT" >/dev/null
@@ -146,8 +148,8 @@ teardown() {
     [ "$status" -eq 0 ]
     [ ! -e "$BATS_TEST_TMPDIR/ran" ]
     [[ "$output" == *harmless-ran* ]]
-    [[ "$output" == *"10 step(s) marked MANUAL were not run"* ]]
-    [ "$(grep -c '^# MANUAL: ' "$REMEDIATE_OUT")" -eq 10 ]
+    [[ "$output" == *"12 step(s) marked MANUAL were not run"* ]]
+    [ "$(grep -c '^# MANUAL: ' "$REMEDIATE_OUT")" -eq 12 ]
 }
 
 @test "remediate: ordinary commands are not held back as MANUAL" {

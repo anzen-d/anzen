@@ -58,7 +58,7 @@ _check() {
 
 @test "ssh: MaxAuthTries above 4 is a WARN, 3 is OK" {
     _check "maxauthtries 6"
-    grep -q "^WARN	SSH Configuration	MaxAuthTries: 6" "$FINDINGS_FILE"
+    grep -q "^WARN	SSH Configuration	MaxAuthTries: 6.*MaxAuthTries 4'" "$FINDINGS_FILE"
     : > "$FINDINGS_FILE"
     _check "maxauthtries 3"
     grep -q "^OK	SSH Configuration	MaxAuthTries: 3" "$FINDINGS_FILE"
