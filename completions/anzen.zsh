@@ -35,6 +35,7 @@ _anzen() {
         '--json[Generate JSON report]' \
         '--json-v2[Generate JSON v2 report with severity, evidence and ISO 27001 / NIS2 references]' \
         '--remediate[Generate remediation script]' \
+        '--ansible[Generate Ansible remediation playbook]' \
         '--sarif[Generate SARIF 2.1.0 report]' \
         '--csv[Generate CSV report with control references]' \
         '--strict[Exit non-zero on WARN too]' \

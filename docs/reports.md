@@ -253,6 +253,42 @@ path below it. After each `sshd_config` change it runs `sshd -t`; when sshd
 rejects the file, the copy is put back. The script file itself is readable
 by its owner only.
 
+## Ansible playbook
+
+`--ansible` writes the same fixes as an Ansible playbook, for the audited host
+only. Review it first, then try a dry run:
+
+```bash
+sudo ./anzen.sh --ansible
+# Writes: reports/remediate_TIMESTAMP.yml
+
+ansible-playbook -i 'web-01,' -u admin -b --check --diff remediate_TIMESTAMP.yml
+ansible-playbook -i 'web-01,' -u admin -b remediate_TIMESTAMP.yml
+```
+
+`web-01` is the name of the audited host, as in the `hosts:` line of the
+playbook. On the host itself use `-c local` in place of `-u admin`.
+
+- There is one task or block per finding, named after it, with the section and
+  the finding ID as tags: `--tags ssh` runs one section. `--list-tags` shows them.
+- Simple file mode, kernel setting, service and `apt-get install` fixes use
+  native modules. All other fixes run the original command with bash. **A dry
+  run (`--check`) skips those shell steps**, so it does not show what they
+  would do. A service step can fail in a dry run when an earlier step would
+  have installed its package.
+- The steps held back as `MANUAL` are the same as in the script. The playbook
+  prints them and never runs them (tag `manual`); advice has the tag `advice`.
+- The protections are the same: files under `/etc` are copied to
+  `/var/backups/anzen-remediate-<timestamp>/` before an edit, and an
+  `sshd_config` that sshd rejects is put back.
+- A step that fails does not stop the others, and the play fails at the end.
+  Commands get no input: one that asks a question, such as
+  `apt-get remove`, fails and has to be run by hand.
+- Text from the audited system (file names, users) is marked `!unsafe`:
+  Ansible never evaluates it as a template.
+
+It needs only the modules that come with ansible-core.
+
 ---
 
 [← Back to README](../README.md)
