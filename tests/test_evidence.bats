@@ -99,7 +99,8 @@ V1
     sshd() { return 1; }
     run_ssh_check >/dev/null || true
     _of 'WARN Could not read the SSH settings' | grep -qx 'f_status|error'
-    ! grep -q '^OK' "$FINDINGS_FILE" || false
+    # The OpenSSH version does not come from the settings: its OK may stay
+    [ "$(grep '^OK' "$FINDINGS_FILE" | grep -vc 'SSHole')" -eq 0 ]
 }
 
 # ── containers ──────────────────────────────────────────────────────────────

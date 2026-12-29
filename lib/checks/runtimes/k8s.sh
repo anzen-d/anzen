@@ -118,9 +118,11 @@ _k8s_checks() {
     if _k8s_get "cluster-admin bindings" k8s.rbac.cluster_admin_binding clusterrolebindings \
         -o go-template='{{range .items}}{{if eq .roleRef.name "cluster-admin"}}{{printf "%q" .metadata.name}}{{"\t"}}{{range .subjects}}{{.kind}}/{{printf "%q" .name}} {{end}}{{"\n"}}{{end}}{{end}}'
     then
+        # A real byte: BusyBox sed does not know \x01
+        local mark=$'\001'
         # Names may hold a newline or a tab: quoted by the template, and the
         # escape is shown as "%", which no binding name can hold
-        _K8S_OUT=$(sed 's/\\\\/\x01/g; s/\\"/%/g; s/"//g; s/\\/%/g; s/\x01/\\/g' <<< "$_K8S_OUT")
+        _K8S_OUT=$(sed "s/\\\\\\\\/$mark/g; s/\\\\\"/%/g; s/\"//g; s/\\\\/%/g; s/$mark/\\\\/g" <<< "$_K8S_OUT")
         found=false
         while IFS=$'\t' read -r binding subjects; do
             [ -z "$binding" ] && continue
