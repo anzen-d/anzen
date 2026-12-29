@@ -75,6 +75,7 @@ run_compiler_check() {
     done < <(find /tmp /var/tmp /dev/shm -type f \
         \( -name "python*" -o -name "perl*" -o -name "ruby*" -o -name "php*" -o -name "nc" -o -name "ncat" \) \
         -perm /111 2>/dev/null | head -5)
+    [ "$suspicious_interp" -lt 5 ] || f_cut compiler.tools.temp_interpreter
 
     [ "$suspicious_interp" -eq 0 ] && ok "No suspicious interpreters in temp locations"
 

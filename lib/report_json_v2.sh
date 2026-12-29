@@ -15,6 +15,27 @@ _remedy_reviews() {
     done < "$FINDINGS_FILE" | grep '^R'
 }
 
+# _v2_coverage — the "coverage" line from $FINDINGS_FILE.run. Nothing when no
+# module is in it: then nobody knows what ran
+_v2_coverage() {
+    local root=false
+    [ -s "${FINDINGS_FILE}.run" ] || return 0
+    [ "$EUID" -eq 0 ] && root=true
+    LC_ALL=C awk -F'\t' -v root="$root" '
+        function list(kind) { return "\"" (kind == "cut" ? "checks_cut" : "modules_" kind) "\": [" out[kind] "]" }
+        {
+            name = $2
+            if ($1 == "cut") { if (name !~ /^[a-z0-9_]+(\.[a-z0-9_]+)+$/) next }
+            else { name = tolower(name); gsub(/[^a-z0-9_]/, "_", name); modules++ }
+            if (name in seen) next
+            seen[name] = 1; out[$1] = out[$1] (out[$1] == "" ? "" : ", ") "\"" name "\""
+        }
+        END {
+            if (modules) printf "  \"coverage\": {\"privileged\": %s, %s, %s, %s, %s},\n", root, \
+                list("run"), list("not_selected"), list("failed"), list("cut")
+        }' "${FINDINGS_FILE}.run"
+}
+
 generate_json_v2_report() {
     local data="${ANZEN_DIR:-.}/lib/data"
     local checks=${ANZEN_CHECKS_FILE:-$data/checks.tsv}
@@ -32,7 +53,7 @@ generate_json_v2_report() {
 
     # LC_ALL=C: awk works on bytes, so u8() can find invalid UTF-8
     LC_ALL=C V2_HOST=$(_hostname) V2_OS=${OS_PRETTY:-} V2_SYSTEM="${OS_ID:-} ${OS_VERSION:-}" V2_KERNEL=$(uname -r) V2_ARCH=$(uname -m) \
-    V2_VERSION=${ANZEN_VERSION:-} V2_NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ) awk -F'\t' '
+    V2_VERSION=${ANZEN_VERSION:-} V2_NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ) V2_COVERAGE=$(_v2_coverage) awk -F'\t' '
         # u8(V) — V with control bytes removed and every byte that is not part
         # of a valid UTF-8 sequence replaced by U+FFFD
         function u8(v,    out, i, n, b, c, len, k, ok) {
@@ -150,7 +171,9 @@ generate_json_v2_report() {
             printf "{\n  \"schema_version\": \"2.0\",\n  \"tool\": {\"name\": \"anzen\", \"version\": %s},\n", tool
             printf "  \"asset\": {\"asset_id\": %s, \"hostname\": %s, \"os\": %s, \"kernel\": %s, \"arch\": %s},\n", \
                 str("host/" host), str(host), str(ENVIRON["V2_OS"]), str(ENVIRON["V2_KERNEL"]), str(ENVIRON["V2_ARCH"])
-            printf "  \"generated_at\": \"%s\",\n  \"findings\": [", now
+            printf "  \"generated_at\": \"%s\",\n", now
+            if (ENVIRON["V2_COVERAGE"] != "") print ENVIRON["V2_COVERAGE"]
+            printf "  \"findings\": ["
         }
         stage < 3 && /^[[:space:]]*(#|$)/ { next }
         stage == 1 {
@@ -221,6 +244,9 @@ check_json_v2_report() {
     # that is not empty, both as shape() leaves them
     local S='"[^"]*"' N='"[^"]+"' A='"[a-z0-9_]+\/[^"]+"' B='(true|false)' h='[0-9a-f]' d='[0-9]'
     local T="\"$d$d$d$d-$d$d-${d}${d}T$d$d:$d$d:$d${d}Z\"" ev step cis iso nis finding
+    local M='"[a-z0-9_]+"' I='"[a-z0-9_]+(\.[a-z0-9_]+)+"' coverage
+    coverage='  "coverage": \{"privileged": '$B', "modules_run": \[('$M'(, '$M')*)?\], "modules_not_selected": \[('$M'(, '$M')*)?\]'
+    coverage+=', "modules_failed": \[('$M'(, '$M')*)?\], "checks_cut": \[('$I'(, '$I')*)?\]\},'
     ev='\{"type": "(command|file|api|network|import)", "source": '$N', "value": '$S', "redacted": '$B'\}'
     step='\{"order": [1-9]'$d'*, "type": ("manual", "text": '$N'|"(bash|powershell|ansible)", "text": '$N', "command": '$N', "requires_review": '$B')\}'
     cis='\{"name": '$N', "version": '$N', "section": "'$d'+(\.'$d'+)*"\}'
@@ -259,6 +285,12 @@ check_json_v2_report() {
             }
             return v
         }
+        # A module or check is in the coverage line once
+        function repeats(v,    a, n, i, seen) {
+            n = split(v, a, "\"")
+            for (i = 2; i < n; i += 2) if (a[i + 1] !~ /^:/ && seen[a[i]]++) return 1
+            return 0
+        }
         # Put ASSET_ID after KEY, where the ID of HOSTNAME stands now
         function set_id(key,    p, rest) {
             p = index($0, key) + length(key); rest = substr($0, p)
@@ -269,24 +301,26 @@ check_json_v2_report() {
             own = "\"host/" ENVIRON["V2_HOST"] "\""
             id = "\"" ENVIRON["V2_ID"] "\""
         }
-        NR <= 6 {
+        NR <= 6 + covered {
             head = plain($0)
+            # Not there when the writer does not know what ran
+            if (NR == 6 && head ~ /^'"$coverage"'$/) { if (repeats(head)) fail(); covered = 1; print; next }
             if (NR == 1 && head != "{") fail()
             if (NR == 2 && head != "  \"schema_version\": \"2.0\",") fail()
             if (NR == 3 && head !~ /^  "tool": \{"name": '"$N"', "version": '"$S"'\},$/) fail()
             if (NR == 4 && head !~ /^  "asset": \{"asset_id": '"$A"', "hostname": '"$N"', "os": '"$S"', "kernel": '"$S"', "arch": '"$S"'\},$/) fail()
             if (NR == 5 && head !~ /^  "generated_at": '"$T"',$/) fail()
-            if (NR == 6 && head !~ /^  "findings": \[\]?$/) fail()
+            if (NR == 6 + covered && head !~ /^  "findings": \[\]?$/) fail()
             if (NR == 4) {
                 if (index($0, ", \"hostname\": \"" ENVIRON["V2_HOST"] "\", \"os\": ") == 0) fail()
                 set_id("  \"asset\": {\"asset_id\": ")
             }
-            if (NR == 6) { more = /\[$/; closed = !more }
+            if (NR == 6 + covered) { more = /\[$/; closed = !more }
             print; next
         }
         closed == 1 { if ($0 != "}") fail(); closed = 2; print; next }
         closed == 2 { fail() }
-        $0 == "  ]" { if (more || NR == 7) fail(); closed = 1; print; next }
+        $0 == "  ]" { if (more || NR == 7 + covered) fail(); closed = 1; print; next }
         {
             if (!more) fail()
             if (shape($0) !~ /^'"$finding"'$/) fail()

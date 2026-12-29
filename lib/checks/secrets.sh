@@ -35,6 +35,7 @@ run_secrets_check() {
         remedy "chmod 600 $(_q "$f")"
         loose_keys=$((loose_keys+1))
     done < <(head -30 <<< "$key_files" | grep .)
+    [ "$loose_keys" -lt 30 ] || f_cut secrets.keys.permissions
     [ "$loose_keys" -eq 0 ] && ok "No private keys with loose permissions found"
 
     # World-readable private keys
@@ -42,6 +43,7 @@ run_secrets_check() {
     world_keys=$(while IFS= read -r f; do
         [ -n "$f" ] && [ $((8#$(stat -c %a "$f") & 8#004)) -ne 0 ] && echo "$f"
     done <<< "$key_files" | head -10)
+    [ "$(grep -c . <<< "$world_keys")" -lt 10 ] || f_cut secrets.keys.permissions
     if [ -n "$world_keys" ]; then
         while IFS= read -r f; do
             f_resource file "$f"
@@ -60,6 +62,7 @@ run_secrets_check() {
         env_count=$((env_count+1))
         [ "$env_count" -ge 5 ] && break
     done < <(find /home /root /opt /srv /var/www /etc -xdev -name ".env" -type f 2>/dev/null | head -10)
+    [ "$env_count" -lt 5 ] || f_cut secrets.files.env
     [ "$env_count" -eq 0 ] && ok "No .env files found in common locations"
 
     # AWS credentials
@@ -88,9 +91,10 @@ run_secrets_check() {
     done
 
     # Hardcoded secrets in config files
-    local secret_count=0
+    local secret_count=0 files_seen=0
     local secret_patterns='password\s*=\s*[^$][^\s]{3,}|secret\s*=\s*[^$][^\s]{3,}|api_key\s*=\s*[^$][^\s]{3,}|AWS_SECRET|token\s*=\s*[^$][^\s]{3,}'
     while IFS= read -r f; do
+        files_seen=$((files_seen+1))
         [ -f "$f" ] || continue
         # Skip binary files
         if command -v file &>/dev/null; then
@@ -110,6 +114,7 @@ run_secrets_check() {
     done < <(find /etc /opt /srv /var/www -xdev -type f \
         \( -name "*.conf" -o -name "*.cfg" -o -name "*.ini" -o -name "*.yml" -o -name "*.yaml" -o -name "*.env" \) \
         ! -path "*/\.*" 2>/dev/null | head -50)
+    [ "$files_seen" -lt 50 ] && [ "$secret_count" -lt 5 ] || f_cut secrets.files.hardcoded
     [ "$secret_count" -eq 0 ] && ok "No obvious hardcoded secrets in config files"
 
     # SSH agent socket

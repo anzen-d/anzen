@@ -798,9 +798,10 @@ fi
 $IS_ROOT || echo "[WARN] Not running as root — some checks will be incomplete." >&2
 
 for m in $MODULES; do
-    if [ -n "$CHECKS" ]; then case " $CHECKS " in *" $m "*) ;; *) continue ;; esac; fi
+    if [ -n "$CHECKS" ]; then case " $CHECKS " in *" $m "*) ;; *) printf 'not_selected\t%s\n' "$m" >> "$V2_DIR/findings.run"; continue ;; esac; fi
     _f_module "$m"
     "check_$m"
+    printf 'run\t%s\n' "$m" >> "$V2_DIR/findings.run"
 done
 
 # ── Summary and report ───────────────────────────────────────────────────────

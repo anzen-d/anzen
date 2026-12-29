@@ -102,6 +102,7 @@ run_files_check() {
         ww_count=$((ww_count+1))
     done <<< "$ww_list"
     if [ "$ww_seen" -gt "$ww_cap" ]; then
+        f_cut files.world_writable.file
         f_evidence command "find / -xdev -type f -perm -o+w" "$ww_seen files"
         warn "World-writable scan capped at $ww_cap — set WW_FILE_CAP in anzen.conf or add EXCLUDE_PATHS"
     fi
