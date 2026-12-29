@@ -76,7 +76,8 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "${FINDINGS_FILE}.met
     port=$(( 20000 + RANDOM % 20000 ))
     openssl s_server -quiet -accept "$port" -cert "$T/c" -key "$T/k" -www < /dev/null > /dev/null 2>&1 &
     srv=$!
-    sleep 1
+    # A busy host can take more than a second to start it
+    for _ in $(seq 100); do (: < "/dev/tcp/localhost/$port") 2>/dev/null && break; sleep 0.2; done
     CERT_EXPIRY_HOSTS="localhost:$port" run_cert_expiry_check > /dev/null
     kill "$srv" 2>/dev/null || true
     grep -qE "^FAIL	.*Certificate of localhost:$port expires in [45] days" "$FINDINGS_FILE"
