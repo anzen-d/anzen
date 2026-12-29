@@ -239,3 +239,198 @@ ts_env() {
     ANZEN_IOC_SCAN_DIRS="$t/Users/a/ok" STUB_PEER=198.51.100.3.443 mac --check=compromise
     [[ "$output" == *"[ OK ] No known malware servers or loader files (supply-chain indicators)"* ]]
 }
+
+# ── --json-v2 ────────────────────────────────────────────────────────────────
+
+# v2_finding TEXT — the finding line of $V2 that contains TEXT (one line per finding)
+v2_finding() { grep -F -- "$1" "$V2" | head -1; }
+
+# v2_valid FILE — against the schemas, where python3 is there (not in the Bash 3.2 image)
+v2_valid() {
+    command -v python3 >/dev/null 2>&1 || { grep -q '^  "schema_version": "2.0",' "$1"; return; }
+    python3 - "$ANZEN_DIR/schema" "$1" <<'PY'
+import json, sys
+load = lambda p: json.loads(open(p, "rb").read().decode("utf-8"))
+doc = load(sys.argv[2])
+assert doc["schema_version"] == "2.0"
+try:
+    import jsonschema
+except ImportError:
+    sys.exit(0)
+env, finding = (load("%s/%s-v2.schema.json" % (sys.argv[1], n)) for n in ("report", "finding"))
+env["properties"]["findings"]["items"] = finding   # the $ref, without a resolver
+jsonschema.Draft202012Validator(env).validate(doc)
+PY
+}
+
+@test "macos v2: full run is valid, every check has an ID, v1 stays the same" {
+    ts_env
+    export STUB_ADDED=1 ANZEN_IOC_SCAN_DIRS="$BATS_TEST_TMPDIR" ANZEN_LAUNCHD_DIRS="$BATS_TEST_TMPDIR/none" ANZEN_USERS_DIR="$BATS_TEST_TMPDIR/none"
+    local o="$BATS_TEST_TMPDIR/out" plain
+    mac --json --output="$o.v1.json"
+    plain=$(printf '%s\n' "$output" | grep '^\[')
+    mac --json --json-v2 --output="$o.json"
+    [ "$status" -eq 1 ]
+    [ "$(printf '%s\n' "$output" | grep '^\[')" = "$plain" ]
+    [[ "$output" != *"metadata ignored"* ]]
+    [ "$(grep -v '"date"' "$o.v1.json")" = "$(grep -v '"date"' "$o.json")" ]
+    V2="$o.v2.json"
+    v2_valid "$V2"
+    grep -q '"asset": {"asset_id": "host/[^"]*", "hostname": "[^"]*", "os": "macOS 15.1"' "$V2"
+    ! grep -F '.other"' "$V2" || false
+    [[ "$(v2_finding 'macos.filevault.enabled')" == *'"module": "filevault"'*'"status": "fail", "severity": "high"'*'"source": "fdesetup status", "value": "FileVault is Off."'*'"requires_review": true'* ]]
+    [[ "$(v2_finding '"check_id": "system.disk.usage"')" == *'"type": "mount", "name": "/System/Volumes/Data"'* ]]
+    # Benchmark sections of Ubuntu are not for a Mac
+    ! grep -F 'CIS Ubuntu' "$V2" || false
+    # Same ID in both reports
+    local id; id=$(v2_finding 'macos.filevault.enabled' | sed -E 's/.*"id": "([^"]+)".*/\1/')
+    grep -qF "\"id\": \"$id\", \"level\": \"FAIL\"" "$o.json"
+}
+
+@test "macos v2: advice is a manual step, a command is a bash step" {
+    ts_env
+    export STUB_ADDED=1 ANZEN_LAUNCHD_DIRS="$BATS_TEST_TMPDIR/none"
+    cat "$STUB_FIXTURES/emsign-ecc-root-g3.pem" >> "$ANZEN_CERT_PEM"
+    V2="$BATS_TEST_TMPDIR/r.json"
+    mac --check=sip --check=gatekeeper --check=sharing --check=accounts --check=screenlock --check=updates --check=system --check=truststore --json-v2 --output="$V2"
+    v2_valid "$V2"
+    [[ "$(v2_finding 'macos.sip.enabled')" == *'"type": "manual", "text": "Boot into Recovery, then: csrutil enable"'* ]]
+    [[ "$(v2_finding 'macos.gatekeeper.enabled')" == *'"command": "sudo spctl --master-enable", "requires_review": false'* ]]
+    [[ "$(v2_finding 'macos.system.restart')" == *'"command": "sudo shutdown -r now", "requires_review": true'* ]]
+    [[ "$(v2_finding 'packages.updates.unclassified')" == *'--restart", "requires_review": true'* ]]
+    [[ "$(v2_finding 'used by curl, git, openssl')" == *'"type": "manual", "text": "sudo cp '* ]]
+    [[ "$(v2_finding 'added to System.keychain')" == *'"command": "sudo security delete-certificate'* ]]
+    # Whatever is a command starts with a program
+    ! grep -oE '"command": "[^"]*' "$V2" | grep -vE '"command": "(sudo|echo|lsof|codesign|brew|pip3) ' || false
+}
+
+@test "macos v2: checks that could not run are errors, never a pass" {
+    local b="$BATS_TEST_TMPDIR/bin" c m
+    mkdir -p "$b"
+    # Every tool is there but fails without output
+    for c in fdesetup csrutil spctl netstat kmutil sysadminctl dscl defaults sysctl df security pmset; do
+        printf '#!/bin/sh\nexit 1\n' > "$b/$c"; chmod +x "$b/$c"
+    done
+    printf '#!/bin/sh\nexit 1\n' > "$b/fw"; chmod +x "$b/fw"
+    touch "$BATS_TEST_TMPDIR/roots.keychain"
+    export ANZEN_SYSTEM_ROOTS_KEYCHAIN="$BATS_TEST_TMPDIR/roots.keychain" ANZEN_CERT_PEM=/nonexistent ANZEN_HOMEBREW_BUNDLES="" ANZEN_CHECK_RUNTIMES=0
+    export ANZEN_XPROTECT_DIR=/nonexistent ANZEN_IOC_SCAN_DIRS=/nonexistent ANZEN_USERS_DIR=/nonexistent
+    V2="$BATS_TEST_TMPDIR/r.json"
+    PATH="$b:$PATH" ANZEN_SOCKETFILTERFW="$b/fw" mac --json-v2 --output="$V2" \
+        --check=system --check=updates --check=xprotect --check=filevault --check=sip --check=gatekeeper --check=firewall \
+        --check=sharing --check=ssh --check=extensions --check=truststore --check=compromise
+    v2_valid "$V2"
+    ! grep -F '"status": "pass"' "$V2" || false
+    ! grep -F '.other"' "$V2" || false
+    for m in system updates xprotect filevault sip gatekeeper firewall sharing ssh extensions truststore compromise; do
+        grep -qF "\"module\": \"$m\"" "$V2" || { echo "no finding for $m"; false; }
+    done
+    # The v2-only findings stay out of the screen output
+    [[ "$output" != *"could not be read"* ]]
+    # Per user, and the administrators
+    PATH="$b:$PATH" mac --json-v2 --output="$V2" --check=accounts
+    [[ "$(v2_finding 'macos.accounts.admins')" == *'"status": "error"'* ]]
+    STUB_LOCK="unknown option" mac --json-v2 --output="$V2" --check=screenlock
+    [[ "$(v2_finding 'macos.screenlock.password')" == *'"status": "error"'*'"type": "user"'*'unknown option'* ]]
+}
+
+@test "macos v2: SSH off is not applicable, SSH on gives the Linux check IDs" {
+    local d="$BATS_TEST_TMPDIR/ssh"
+    mkdir -p "$d/sshd_config.d"
+    printf 'PermitRootLogin yes\nPasswordAuthentication no\n' > "$d/sshd_config"
+    export ANZEN_SSHD_DIR="$d"
+    V2="$BATS_TEST_TMPDIR/r.json"
+    mac --check=ssh --json-v2 --output="$V2"
+    [[ "$(v2_finding 'ssh.daemon.root_login')" == *'"status": "fail"'*'"value": "yes"'* ]]
+    [[ "$(v2_finding 'ssh.daemon.password_authentication')" == *'"status": "pass"'* ]]
+    # No main file: the default is not known, so no pass
+    rm "$d/sshd_config"
+    mac --check=ssh --json-v2 --output="$V2"
+    [[ "$(v2_finding 'ssh.daemon.root_login')" == *'"status": "error"'*"not readable: $d/sshd_config"* ]]
+    mkdir -p "$BATS_TEST_TMPDIR/off"
+    printf '#!/bin/sh\necho "Active Internet connections"\n' > "$BATS_TEST_TMPDIR/off/netstat"
+    chmod +x "$BATS_TEST_TMPDIR/off/netstat"
+    PATH="$BATS_TEST_TMPDIR/off:$PATH" mac --check=ssh --json-v2 --output="$V2"
+    [[ "$(v2_finding 'macos.ssh.remote_login')" == *'"status": "not_applicable"'* ]]
+}
+
+@test "macos v2: names from the system are quoted in commands" {
+    local t="$BATS_TEST_TMPDIR" d="$BATS_TEST_TMPDIR/Users/a/Library/LaunchAgents" p
+    mkdir -p "$d"
+    p="$t/unsigned\$(touch pwned)\"; touch pwned2; \""
+    printf '#!/bin/sh\n' > "$p"
+    printf 'Program=%s\n' "$p" > "$d/x;touch pwned3.plist"
+    V2="$t/r.json"
+    ANZEN_LAUNCHD_DIRS="$d" ANZEN_USERS_DIR="$t/Users" mac --check=launchd --json-v2 --output="$V2"
+    v2_valid "$V2"
+    local line; line=$(v2_finding 'macos.launchd.unsigned')
+    [[ "$line" == *'"type": "file"'* ]]
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import json,sys; print([f for f in json.load(open(sys.argv[1]))["findings"] if f["check_id"] == "macos.launchd.unsigned"][0]["remediation_steps"][0]["command"])' "$V2" > "$t/cmd.sh"
+        printf '#!/bin/sh\nprintf "%%s\\n" "$2" >> args\n' > "$t/codesign"; cp "$t/codesign" "$t/launchctl"; chmod +x "$t/codesign" "$t/launchctl"
+        (cd "$t" && PATH="$t:$PATH" bash cmd.sh)
+        [ ! -e "$t/pwned" ] && [ ! -e "$t/pwned2" ] && [ ! -e "$t/pwned3" ]
+        [ "$(cat "$t/args")" = "$p
+system/x;touch pwned3" ]
+    else
+        [[ "$line" == *'unsigned\\$\\(touch\\ pwned'* ]]
+    fi
+}
+
+@test "macos v2: what a normal user cannot read is not a pass" {
+    [ "$(id -u)" -ne 0 ] || skip "root reads everything"
+    local t="$BATS_TEST_TMPDIR"
+    mkdir -p "$t/Users/a/Library" "$t/Users/b/p"
+    chmod 000 "$t/Users/a/Library" "$t/Users/b/p"
+    V2="$t/r.json"
+    ANZEN_LAUNCHD_DIRS="$t/none" ANZEN_USERS_DIR="$t/Users" ANZEN_IOC_SCAN_DIRS="$t/Users" mac --check=launchd --check=compromise --json-v2 --output="$V2"
+    chmod 755 "$t/Users/a/Library" "$t/Users/b/p"
+    [[ "$(v2_finding 'macos.launchd.writable')" == *'"status": "error"'*"$t/Users/a"* ]]
+    [[ "$(v2_finding 'compromise.malware.indicator')" == *'"status": "error"'*'Full Disk Access'* ]]
+}
+
+@test "macos v2: an accepted risk is accepted, --json-v2 alone writes one file" {
+    local id
+    id=$(bash -c "source '$ANZEN_DIR/lib/output.sh' 2>/dev/null; _finding_id 'Gatekeeper' 'Gatekeeper disabled — unsigned apps run without checks'")
+    printf '%s 2999-01-01 lab machine\n' "$id" > "$BATS_TEST_TMPDIR/accept"
+    V2="$BATS_TEST_TMPDIR/one/r.json"
+    mac --check=gatekeeper --accept="$BATS_TEST_TMPDIR/accept" --json-v2 --output="$V2"
+    [ "$status" -eq 0 ]
+    [[ "$(v2_finding macos.gatekeeper.enabled)" == *"\"id\": \"$id\""*'"status": "accepted", "severity": "high"'* ]]
+    [ "$(ls "$BATS_TEST_TMPDIR/one")" = r.json ]
+    # No temporary files stay behind
+    mkdir "$BATS_TEST_TMPDIR/tmp"
+    TMPDIR="$BATS_TEST_TMPDIR/tmp" mac --check=gatekeeper --json-v2 --output="$V2"
+    [ -z "$(ls -A "$BATS_TEST_TMPDIR/tmp")" ]
+}
+
+@test "macos v2: the macOS lines of checks.tsv fit the messages of the script" {
+    # The messages as findings lines, each $value as "1". The disk lines (built
+    # with echo) are left out
+    awk '
+        /^_ts_report\(/ { section = "Trust Stores"; next }
+        /^check_[a-z]*\(/ { section = "" }
+        /^[[:space:]]*(#|local )/ { next }
+        match($0, /^ *section "[^"]*"/) { split($0, q, "\""); section = q[2]; next }
+        section != "" { line = $0; gsub(/[$]key/, /security responses/ ? "ConfigDataInstall" : "AutomaticDownload", line); gsub(/[$][(]basename "[$]kc"[)]/, "1", line)
+            while (match(line, /(^|[^A-Za-z0-9_$-])(ok|warn|fail|info|v2_error) "[^"]*/)) {
+                m = substr(line, RSTART, RLENGTH); level = m ~ /info "/ ? "INFO" : "WARN"; line = substr(line, RSTART + RLENGTH)
+                sub(/^[^"]*"/, "", m); gsub(/[$][{(][^})]*[})]|[$][A-Za-z0-9_]+/, "1", m)
+                if (m != "1") print level "\t" section "\t" m "\tid\t" } }' "$ANZEN_DIR/macos/anzen-macos.sh" > "$BATS_TEST_TMPDIR/msgs"
+    [ "$(wc -l < "$BATS_TEST_TMPDIR/msgs")" -gt 50 ]
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/controls.sh"
+    FINDINGS_FILE="$BATS_TEST_TMPDIR/msgs" _findings_map "$ANZEN_DIR/lib/data/checks.tsv" 6 | paste - "$BATS_TEST_TMPDIR/msgs" > "$BATS_TEST_TMPDIR/mapped"
+    run awk -F'\t' '$1 == "" && !/\tINFO\t/' "$BATS_TEST_TMPDIR/mapped"
+    echo "$output"
+    [ -z "$output" ]
+    # And every line of the macOS block is the first match of a message
+    awk -F'\t' -v OFS='\t' '!/^[[:space:]]*(#|$)/ { $3 = NR; print }' "$ANZEN_DIR/lib/data/checks.tsv" > "$BATS_TEST_TMPDIR/numbered"
+    FINDINGS_FILE="$BATS_TEST_TMPDIR/msgs" _findings_map "$BATS_TEST_TMPDIR/numbered" 6 > "$BATS_TEST_TMPDIR/hits"
+    run awk -F'\t' 'NR == FNR { hit[$1] = 1; next }
+        /^# ── / { mac = /macOS edition/ }
+        mac && !/^#/ { n++; if (!(FNR in hit)) print "never matched: " $1 " / " $2 }
+        END { if (!n) print "no macOS block" }' "$BATS_TEST_TMPDIR/hits" "$ANZEN_DIR/lib/data/checks.tsv"
+    echo "$output"
+    [ -z "$output" ]
+}

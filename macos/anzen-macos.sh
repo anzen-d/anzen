@@ -32,6 +32,8 @@ CHECK_RUNTIMES="${ANZEN_CHECK_RUNTIMES:-1}"   # Python certifi, Java cacerts
 XPROTECT_DIR="${ANZEN_XPROTECT_DIR:-/Library/Apple/System/Library/CoreServices}"
 # Unquoted on use: the /Users/* glob expands to every user's agents
 LAUNCHD_DIRS="${ANZEN_LAUNCHD_DIRS:-/Library/LaunchDaemons /Library/LaunchAgents /Users/*/Library/LaunchAgents}"
+USERS_DIR="${ANZEN_USERS_DIR:-/Users}"
+SSHD_DIR="${ANZEN_SSHD_DIR:-/etc/ssh}"
 ROOT_UID="${ANZEN_ROOT_UID:-0}"   # tests run as a normal user
 # Project folders searched for supply-chain worm loader files (lib/data/ioc.tsv)
 IOC_SCAN_DIRS="${ANZEN_IOC_SCAN_DIRS:-/Users}"
@@ -48,6 +50,8 @@ Usage: $0 [options]
   --check=MODULE     Run only this module (repeatable). Modules:
                      $MODULES
   --json             Write a JSON report (reports/anzen_<timestamp>.json, or --output)
+  --json-v2          Write a JSON report with severity, evidence and ISO 27001 / NIS2
+                     references per finding (reports/anzen-v2_<timestamp>.json)
   --html             Write an HTML report
   --txt              Write a plain-text report
   --sarif            Write a SARIF 2.1.0 report (GitHub/GitLab code scanning)
@@ -66,13 +70,14 @@ EOF
 }
 
 # ── Arguments ────────────────────────────────────────────────────────────────
-CHECKS=""; JSON=false; HTML=false; TXT=false; SARIF=false; CSV=false; OUTPUT=""; HISTORY=""; ACCEPT_FILE="$ROOT_DIR/anzen.accept"
+CHECKS=""; JSON=false; JSON_V2=false; HTML=false; TXT=false; SARIF=false; CSV=false; OUTPUT=""; HISTORY=""; ACCEPT_FILE="$ROOT_DIR/anzen.accept"
 QUIET=false; STRICT=false; COLOR=true
 [ -n "${NO_COLOR:-}" ] && COLOR=false
 for arg in "$@"; do
     case $arg in
         --check=*)   CHECKS="$CHECKS ${arg#*=}" ;;
         --json)      JSON=true ;;
+        --json-v2)   JSON_V2=true ;;
         --html)      HTML=true ;;
         --txt)       TXT=true ;;
         --sarif)     SARIF=true ;;
@@ -89,7 +94,7 @@ for arg in "$@"; do
         *)           echo "Unknown option: $arg  (try --help)" >&2; exit 1 ;;
     esac
 done
-if [ -n "$OUTPUT" ] && ! $HTML && ! $TXT && ! $SARIF && ! $CSV; then JSON=true; fi
+if [ -n "$OUTPUT" ] && ! $HTML && ! $TXT && ! $SARIF && ! $CSV && ! $JSON_V2; then JSON=true; fi
 for c in $CHECKS; do
     case " $MODULES " in *" $c "*) ;; *) echo "Unknown module: $c  (valid: $MODULES)" >&2; exit 1 ;; esac
 done
@@ -101,7 +106,8 @@ else
 fi
 
 FINDINGS=$(mktemp "${TMPDIR:-/tmp}/anzen-macos.XXXXXX")
-trap 'rm -f "$FINDINGS" "$FINDINGS.tmp" "$FINDINGS.ioc"' EXIT
+V2_DIR=$(mktemp -d "${TMPDIR:-/tmp}/anzen-macos.XXXXXX")   # owner only: findings and details for --json-v2
+trap 'rm -f "$FINDINGS" "$FINDINGS.tmp" "$FINDINGS.ioc"; rm -rf "$V2_DIR"' EXIT
 SECTION="General"
 
 # ── Finding IDs (same scheme as lib/output.sh _finding_id) ───────────────────
@@ -148,9 +154,40 @@ section() {
         "$BOLD$CYAN" "$NC" "$BOLD$CYAN" "$1" "$NC" "$BOLD$CYAN" "$NC"
 }
 
+# f_check, f_resource, f_evidence, f_status: details of the next finding for --json-v2
+# shellcheck source=../lib/finding.sh
+. "$ROOT_DIR/lib/finding.sh"
+V2_REMEDY=""   # set before a finding: its remedy in the v2 report, when that must differ
+
+_q() { printf '%q' "$1"; }
+
+# _add_v2 LEVEL MESSAGE ID REMEDY [accepted] — the finding for the v2 report. It has
+# its own file, so the v1 reports stay as they are
+_add_v2() {
+    local remedy=${V2_REMEDY:-$4}
+    V2_REMEDY=""
+    if ! $JSON_V2; then _f_clear; return 0; fi
+    # Many remedies are advice for a person: only these are commands
+    case $remedy in
+        ''|\#*) ;;
+        *", then "*) remedy="# $remedy" ;;
+        "sudo "*|"echo "*|"lsof "*|"codesign "*|"brew "*|"pip3 "*) ;;
+        *) remedy="# $remedy" ;;
+    esac
+    printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$SECTION" "$2" "$3" "$(printf '%s' "$remedy" | tr '\t\n' '  ')" >> "$V2_DIR/findings"
+    FINDINGS_FILE="$V2_DIR/findings" _f_record "$1" "${5:-}"
+}
+
+# v2_error MESSAGE — a check that could not run and has no line in the v1 reports
+v2_error() {
+    $JSON_V2 || return 0
+    f_status error
+    _add_v2 INFO "$1" "$(_finding_id "$SECTION" "$1")" ""
+}
+
 # _add LEVEL MESSAGE [REMEDY]
 _add() {
-    local level=$1 msg remedy=${3:-} id note="" acc until reason
+    local level=$1 msg remedy=${3:-} id note="" acc until reason accepted=""
     msg=$(printf '%s' "$2" | tr '\t\n' '  ')
     id=$(_finding_id "$SECTION" "$msg")
     if [ "$level" = FAIL ] || [ "$level" = WARN ]; then
@@ -158,13 +195,14 @@ _add() {
         if [ -n "$acc" ]; then
             until=${acc%%	*}; reason=${acc#*	}
             if [ "$until" \> "$(date +%Y-%m-%d)" ] || [ "$until" = "$(date +%Y-%m-%d)" ]; then
-                level=INFO; note=" [accepted until $until: $reason]"
+                level=INFO; accepted=accepted; note=" [accepted until $until: $reason]"
             else
                 note=" [acceptance expired $until: $reason]"
             fi
         fi
     fi
     printf '%s\t%s\t%s\t%s\t%s\n' "$level" "$SECTION" "$msg$note" "$id" "$(printf '%s' "$remedy" | tr '\t\n' '  ')" >> "$FINDINGS"
+    _add_v2 "$level" "$msg$note" "$id" "$remedy" "$accepted"
     case $level in
         FAIL) printf '%s[FAIL]%s %s\n' "$RED" "$NC" "$msg$note" ;;
         WARN) printf '%s[WARN]%s %s\n' "$YELLOW" "$NC" "$msg$note" ;;
@@ -189,15 +227,18 @@ _file_sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" 2
 
 check_compromise() {
     section "Indicators of Compromise"
-    if [ ! -f "$IOC_FILE" ]; then info "Indicator list not found"; return 0; fi
-    local hits=0 peers type value incident name ref f sum cfg d roots=""
+    if [ ! -f "$IOC_FILE" ]; then f_status error; info "Indicator list not found"; return 0; fi
+    local hits=0 unread="" sockets peers type value incident name ref f sum cfg d roots=""
     info "Indicator list: $(grep -vcE '^[[:space:]]*(#|$)' "$IOC_FILE") entries"
 
     # netstat prints the peer as address.port (IPv4 and IPv6)
-    peers=$(netstat -an -p tcp 2>/dev/null | awk '$NF == "ESTABLISHED" { sub(/\.[0-9]+$/, "", $5); print $5 }' | sort -u)
+    sockets=$(netstat -an -p tcp 2>/dev/null)
+    [ -n "$sockets" ] || unread="netstat gave no output"
+    peers=$(printf '%s\n' "$sockets" | awk '$NF == "ESTABLISHED" { sub(/\.[0-9]+$/, "", $5); print $5 }' | sort -u)
     while IFS='	' read -r type value incident name ref; do
         [ "$type" = "ip" ] || continue
         printf '%s\n' "$peers" | grep -qxF "$value" || continue
+        f_resource address "$value"
         fail "Connection to a known malware server: $value ($incident, $name)" "lsof -nP -iTCP@$value  # find the process, disconnect the Mac, rotate every credential it could read"
         hits=$((hits + 1))
     done < "$IOC_FILE"
@@ -207,11 +248,14 @@ check_compromise() {
     if [ -n "$roots" ]; then
         # shellcheck disable=SC2086
         find $roots -maxdepth 8 \( -name node_modules -o -name .git -o -name Library \) -prune -o \
-            -type f -name setup.mjs \( -path '*/.claude/*' -o -path '*/.vscode/*' \) -print 2>/dev/null > "$FINDINGS.ioc"
+            -type f -name setup.mjs \( -path '*/.claude/*' -o -path '*/.vscode/*' \) -print 2>/dev/null > "$FINDINGS.ioc" \
+            || unread="${unread:+$unread, }some folders under$roots could not be read (root and Full Disk Access needed)"
         while IFS= read -r f; do
             sum=$(_file_sha256 "$f")
             incident=$(awk -F'\t' -v h="$sum" '$1 == "sha256" && $2 == h { print $3 ", " $4; exit }' "$IOC_FILE")
             if [ -n "$incident" ]; then
+                f_resource file "$f"
+                f_evidence file "$f" "sha256 $sum"
                 fail "Known malware file: $f ($incident)" "# do not open the project in an editor or agent; delete \"$f\" and the hook that starts it, rotate npm/GitHub/cloud credentials used on this Mac"
                 hits=$((hits + 1)); continue
             fi
@@ -221,13 +265,18 @@ check_compromise() {
                 */.vscode/setup.mjs) cfg="${f%/*}/tasks.json" ;;
             esac
             if [ -n "$cfg" ] && grep -qs 'setup\.mjs' "$cfg"; then
+                f_resource file "$cfg"
                 warn "Editor settings start a setup.mjs loader, as the ChainDrop worm does: $cfg" "# read \"$f\" and \"$cfg\"; if you did not write them, treat the project and its credentials as compromised"
                 hits=$((hits + 1))
             fi
         done < "$FINDINGS.ioc"
         rm -f "$FINDINGS.ioc"
+    else
+        unread="${unread:+$unread, }no folder to search in $IOC_SCAN_DIRS"
     fi
-    [ "$hits" -eq 0 ] && ok "No known malware servers or loader files (supply-chain indicators)"
+    if [ -n "$unread" ]; then f_status error; f_evidence command "anzen --check=compromise" "$unread"; fi
+    if [ "$hits" -eq 0 ]; then ok "No known malware servers or loader files (supply-chain indicators)"
+    elif [ -n "$unread" ]; then v2_error "Search for malware was incomplete"; fi
     return 0
 }
 check_system() {
@@ -241,6 +290,8 @@ check_system() {
         days=$(( (now - boot) / 86400 ))
         info "Uptime: $days days"
         [ "$days" -gt 45 ] && warn "System not restarted for $days days — installed updates may be waiting for a restart" "sudo shutdown -r now"
+    else
+        v2_error "Time of the last restart could not be read"
     fi
     local line pct mount
     # Since macOS 11, / is the sealed read-only system volume; user data lives on
@@ -255,7 +306,9 @@ check_system() {
               elif [ "$pct" -ge 75 ]; then echo "WARN|Disk $mount: $pct% used"
               else echo "OK|Disk $mount: $pct% used"; fi
           done > "$FINDINGS.tmp"
+    [ -s "$FINDINGS.tmp" ] || v2_error "Disk usage could not be read"
     while IFS='|' read -r lvl msg; do
+        mount=${msg#Disk }; f_resource mount "${mount%: *}"
         case $lvl in FAIL) fail "$msg" "Storage settings → Manage, or: du -sh ~/* | sort -h" ;; WARN) warn "$msg" ;; OK) ok "$msg" ;; esac
     done < "$FINDINGS.tmp"
 }
@@ -281,6 +334,7 @@ check_updates() {
     local p=/Library/Preferences/com.apple.SoftwareUpdate key val
     for key in AutomaticCheckEnabled AutomaticDownload CriticalUpdateInstall ConfigDataInstall; do
         val=$(_defaults "$p" "$key")
+        [ -n "$val" ] && f_evidence command "defaults read $p $key" "$val"
         case "$key:$val" in
             *:1) ok "$key enabled" ;;
             CriticalUpdateInstall:0|ConfigDataInstall:0)
@@ -288,67 +342,82 @@ check_updates() {
             *:0) warn "$key disabled" "sudo defaults write $p $key -bool true" ;;
             *:)  info "$key not set (macOS default applies)" ;;
         esac
+        _f_clear
     done
     local n
     n=$(_defaults "$p" LastRecommendedUpdatesAvailable)
     if [ -n "$n" ] && [ "$n" -gt 0 ] 2>/dev/null; then
+        V2_REMEDY="sudo softwareupdate --install --all --restart  # restarts the Mac: save open work before"
         warn "$n recommended update(s) available" "softwareupdate --install --all --restart"
     elif [ -n "$n" ]; then
         ok "No recommended updates pending"
+    else
+        v2_error "Pending updates could not be read"
     fi
 }
 
 check_filevault() {
     section "FileVault"
     local s; s=$(fdesetup status 2>/dev/null)
+    f_evidence command "fdesetup status" "$s"
     case $s in
         *"FileVault is On"*)  ok "FileVault is on" ;;
-        *"FileVault is Off"*) fail "FileVault is off — the disk is readable by anyone with physical access" "sudo fdesetup enable" ;;
-        *"in progress"*)      info "FileVault encryption in progress" ;;
-        *) info "FileVault status unavailable" ;;
+        *"FileVault is Off"*)
+            V2_REMEDY="sudo fdesetup enable  # asks for a password and shows the recovery key: store the key before you close the window"
+            fail "FileVault is off — the disk is readable by anyone with physical access" "sudo fdesetup enable" ;;
+        *"in progress"*)      f_status manual; info "FileVault encryption in progress" ;;
+        *) f_status error; info "FileVault status unavailable" ;;
     esac
 }
 
 check_sip() {
     section "System Integrity Protection"
     local s; s=$(csrutil status 2>/dev/null)
+    f_evidence command "csrutil status" "$s"
     case $s in
         *"status: enabled"*)  ok "System Integrity Protection enabled" ;;
         *"status: disabled"*) fail "System Integrity Protection disabled" "Boot into Recovery, then: csrutil enable" ;;
         *"Custom Configuration"*|*"unknown"*) warn "System Integrity Protection in a custom/partial configuration" "Boot into Recovery, then: csrutil enable" ;;
-        *) info "SIP status unavailable" ;;
+        *) f_status error; info "SIP status unavailable" ;;
     esac
 }
 
 check_gatekeeper() {
     section "Gatekeeper"
     local s; s=$(spctl --status 2>/dev/null)
+    f_evidence command "spctl --status" "$s"
     case $s in
         *"assessments enabled"*)  ok "Gatekeeper enabled" ;;
         *"assessments disabled"*) fail "Gatekeeper disabled — unsigned apps run without checks" "sudo spctl --master-enable" ;;
-        *) info "Gatekeeper status unavailable" ;;
+        *) f_status error; info "Gatekeeper status unavailable" ;;
     esac
 }
 
 check_firewall() {
     section "Application Firewall"
-    if [ ! -x "$SOCKETFILTERFW" ]; then info "socketfilterfw not found"; return 0; fi
+    if [ ! -x "$SOCKETFILTERFW" ]; then f_status error; info "socketfilterfw not found"; return 0; fi
     local s; s=$("$SOCKETFILTERFW" --getglobalstate 2>/dev/null)
+    f_evidence command "socketfilterfw --getglobalstate" "$s"
     case $s in
         *"enabled"*|*"State = 1"*|*"State = 2"*) ok "Application firewall enabled" ;;
         *"disabled"*|*"State = 0"*) warn "Application firewall disabled" "sudo $SOCKETFILTERFW --setglobalstate on" ;;
-        *) info "Firewall state unavailable" ;;
+        *) f_status error; info "Firewall state unavailable" ;;
     esac
-    case $("$SOCKETFILTERFW" --getstealthmode 2>/dev/null) in
+    s=$("$SOCKETFILTERFW" --getstealthmode 2>/dev/null)
+    f_evidence command "socketfilterfw --getstealthmode" "$s"
+    case $s in
         *"enabled"*|*"is on"*) ok "Stealth mode enabled" ;;
         *"disabled"*|*"is off"*) warn "Stealth mode disabled (Mac answers pings and port probes)" "sudo $SOCKETFILTERFW --setstealthmode on" ;;
+        *) v2_error "Stealth mode state could not be read" ;;
     esac
 }
 
 check_sharing() {
     section "Sharing Services"
     # Listening TCP ports on all interfaces, from netstat (works without root)
-    local ports; ports=$(netstat -an -p tcp 2>/dev/null | awk '$NF == "LISTEN" && ($4 ~ /^\*\./ || $4 ~ /^0\.0\.0\.0\./) { n = split($4, a, "."); print a[n] }' | sort -un)
+    local sockets ports
+    sockets=$(netstat -an -p tcp 2>/dev/null)
+    ports=$(printf '%s\n' "$sockets" | awk '$NF == "LISTEN" && ($4 ~ /^\*\./ || $4 ~ /^0\.0\.0\.0\./) { n = split($4, a, "."); print a[n] }' | sort -un)
     local found=false port name fix
     for spec in "22|Remote Login (SSH)|sudo systemsetup -setremotelogin off" \
                 "5900|Screen Sharing / Remote Management (VNC)|System Settings → General → Sharing → Screen Sharing off" \
@@ -359,10 +428,12 @@ check_sharing() {
                 "631|Printer Sharing|System Settings → General → Sharing → Printer Sharing off"; do
         port=${spec%%|*}; name=${spec#*|}; fix=${name#*|}; name=${name%%|*}
         if printf '%s\n' "$ports" | grep -qx "$port"; then
+            f_resource port "$port"
             warn "$name is listening on all interfaces (port $port)" "$fix"
             found=true
         fi
     done
+    if [ -z "$sockets" ]; then f_status error; f_evidence command "netstat -an -p tcp" "no output"; fi
     $found || ok "No remote access or file sharing services listening"
     [ -n "$ports" ] && info "TCP ports listening on all interfaces: $(printf '%s' "$ports" | tr '\n' ' ')"
 }
@@ -372,11 +443,12 @@ check_accounts() {
     local p=/Library/Preferences/com.apple.loginwindow v
     v=$(_defaults "$p" autoLoginUser)
     if [ -n "$v" ]; then
+        f_resource user "$v"
         fail "Automatic login enabled for '$v'" "sudo defaults delete $p autoLoginUser; sudo rm -f /etc/kcpassword"
     else
         ok "Automatic login disabled"
     fi
-    [ -f /etc/kcpassword ] && fail "/etc/kcpassword exists (stored auto-login password)" "sudo rm -f /etc/kcpassword"
+    [ -f /etc/kcpassword ] && f_resource file /etc/kcpassword && fail "/etc/kcpassword exists (stored auto-login password)" "sudo rm -f /etc/kcpassword"
     v=$(_defaults "$p" GuestEnabled)
     if [ "$v" = 1 ]; then warn "Guest account enabled" "sudo defaults write $p GuestEnabled -bool false"
     else ok "Guest account disabled"; fi
@@ -385,25 +457,43 @@ check_accounts() {
     if [ -n "$admins" ]; then
         n=$(printf '%s\n' $admins | grep -vc '^root$')
         info "Administrators: $admins"
-        [ "$n" -gt 2 ] && warn "$n administrator accounts — use a standard account for daily work" "System Settings → Users & Groups"
+        [ "$n" -gt 2 ] && f_evidence command "dscl . -read /Groups/admin GroupMembership" "$admins" && warn "$n administrator accounts — use a standard account for daily work" "System Settings → Users & Groups"
+    else
+        v2_error "Administrators could not be read"
     fi
     v=$(_defaults /Library/Preferences/com.apple.screensaver askForPassword)
     [ "$v" = 0 ] && warn "Password not required after screen saver / sleep (system default)" "System Settings → Lock Screen → Require password immediately"
 }
 
+# _ssh_details VALUE UNREAD — evidence for the v2 report; settings in a file that
+# cannot be read are not known
+_ssh_details() {
+    f_resource service sshd
+    f_evidence file "$SSHD_DIR/sshd_config" "${1:-not set}"
+    [ -z "$2" ] || { f_status error; f_evidence file "$SSHD_DIR/sshd_config" "not readable:$2"; }
+}
+
 check_ssh() {
     section "SSH Configuration"
-    local cfg=/etc/ssh/sshd_config v
-    if ! netstat -an -p tcp 2>/dev/null | awk '$NF == "LISTEN"' | grep -qE '[.:]22 '; then
+    local cfg="$SSHD_DIR/sshd_config" v f sockets unread=""
+    sockets=$(netstat -an -p tcp 2>/dev/null)
+    if ! printf '%s\n' "$sockets" | awk '$NF == "LISTEN"' | grep -qE '[.:]22 '; then
+        if [ -n "$sockets" ]; then f_status not_applicable; else f_status error; fi
         info "Remote Login (SSH) not listening — skipping"
         return 0
     fi
-    v=$( { cat "$cfg" /etc/ssh/sshd_config.d/*.conf 2>/dev/null; } | awk 'tolower($1) == "permitrootlogin" { print tolower($2); exit }')
+    for f in "$cfg" "$SSHD_DIR"/sshd_config.d/*.conf; do
+        case $f in *'/*.conf') continue ;; esac   # no file there
+        [ -r "$f" ] || unread="$unread $f"
+    done
+    v=$( { cat "$cfg" "$SSHD_DIR"/sshd_config.d/*.conf 2>/dev/null; } | awk 'tolower($1) == "permitrootlogin" { print tolower($2); exit }')
+    _ssh_details "$v" "$unread"
     case $v in
         yes) fail "PermitRootLogin yes — direct root login allowed" "echo 'PermitRootLogin no' | sudo tee /etc/ssh/sshd_config.d/100-anzen.conf" ;;
         *) ok "Root login over SSH not allowed (${v:-default})" ;;
     esac
-    v=$( { cat /etc/ssh/sshd_config.d/*.conf "$cfg" 2>/dev/null; } | awk 'tolower($1) == "passwordauthentication" { print tolower($2); exit }')
+    v=$( { cat "$SSHD_DIR"/sshd_config.d/*.conf "$cfg" 2>/dev/null; } | awk 'tolower($1) == "passwordauthentication" { print tolower($2); exit }')
+    _ssh_details "$v" "$unread"
     case $v in
         no) ok "SSH password authentication disabled" ;;
         *)  warn "SSH password authentication enabled — prefer keys" "echo 'PasswordAuthentication no' | sudo tee /etc/ssh/sshd_config.d/100-anzen.conf" ;;
@@ -431,7 +521,7 @@ check_xprotect() {
         m=$(_mtime "$f")
         [ -n "$m" ] && [ "$m" -gt "$newest" ] && newest=$m
     done
-    if [ "$newest" -eq 0 ]; then info "XProtect not found"; return 0; fi
+    if [ "$newest" -eq 0 ]; then f_status error; info "XProtect not found"; return 0; fi
     ver=$(_defaults "$XPROTECT_DIR/XProtect.bundle/Contents/Info" CFBundleShortVersionString)
     [ -n "$ver" ] && info "XProtect version $ver"
     days=$(( ($(date +%s) - newest) / 86400 ))
@@ -453,7 +543,12 @@ _plist_program() {
 # unsigned program is worth a look (common malware persistence)
 check_launchd() {
     section "Launch Agents & Daemons"
-    local dir p kind label prog n=0 bad=0
+    local dir p kind label prog out n=0 bad=0 unread=""
+    # Without root the folders of other users are left out by the glob below
+    for dir in "$USERS_DIR"/*; do
+        [ -d "$dir" ] || continue
+        [ -x "$dir" ] && { [ ! -d "$dir/Library" ] || [ -x "$dir/Library" ]; } || unread="$unread $dir"
+    done
     # shellcheck disable=SC2086  # LAUNCHD_DIRS is a space-separated glob list
     for dir in $LAUNCHD_DIRS; do
         [ -d "$dir" ] || continue
@@ -462,34 +557,47 @@ check_launchd() {
             [ -f "$p" ] || continue
             n=$((n + 1)); label=$(basename "$p" .plist)
             prog=$(_plist_program "$p")
+            [ -n "$prog" ] || unread="$unread $p"
             if [ "$kind" != "User launch agent" ]; then
                 if _unsafe_perms "$p"; then
+                    f_resource file "$p"; f_evidence file "$p" "owner and mode: $(_owner_mode "$p")"
+                    V2_REMEDY="sudo chown root:wheel $(_q "$p") && sudo chmod 644 $(_q "$p")"
                     fail "$kind plist writable by non-root users: $p" "sudo chown root:wheel \"$p\" && sudo chmod 644 \"$p\""
                     bad=$((bad + 1))
                 fi
                 if [ -n "$prog" ] && [ -f "$prog" ] && _unsafe_perms "$prog"; then
+                    f_resource file "$prog"; f_evidence file "$prog" "owner and mode: $(_owner_mode "$prog")"
+                    V2_REMEDY="sudo chown root:wheel $(_q "$prog") && sudo chmod go-w $(_q "$prog")"
                     fail "$kind $label runs a program non-root users can change: $prog" "sudo chown root:wheel \"$prog\" && sudo chmod go-w \"$prog\""
                     bad=$((bad + 1))
                 fi
             fi
-            if [ -n "$prog" ] && [ -f "$prog" ] && ! codesign -v "$prog" >/dev/null 2>&1; then
+            if [ -n "$prog" ] && [ -f "$prog" ] && ! out=$(codesign -v "$prog" 2>&1); then
+                [ -r "$prog" ] || f_status error
+                f_resource file "$prog"; f_evidence command "codesign -v" "$out"
+                V2_REMEDY="codesign -dv $(_q "$prog"); launchctl print $(_q "system/$label")  # remove the plist if you do not know it"
                 warn "$kind $label runs an unsigned program: $prog" "codesign -dv \"$prog\"; launchctl print system/$label  # remove the plist if you do not know it"
                 bad=$((bad + 1))
             fi
         done
     done
-    [ "$bad" -eq 0 ] && ok "No unsigned or user-writable launch agents and daemons ($n files)"
+    if [ -n "$unread" ]; then f_status error; f_evidence command "anzen --check=launchd" "could not be read:$unread"; fi
+    if [ "$bad" -eq 0 ]; then ok "No unsigned or user-writable launch agents and daemons ($n files)"
+    elif [ -n "$unread" ]; then v2_error "Some launch agents or daemons could not be read"; fi
     return 0
 }
 
 check_extensions() {
     section "Kernel & System Extensions"
-    local kexts n
+    local loaded kexts n
     if command -v kmutil >/dev/null 2>&1; then
         # kextstat layout: the bundle ID is the field before "(version)"
-        kexts=$(kmutil showloaded --list-only 2>/dev/null \
+        loaded=$(kmutil showloaded --list-only 2>/dev/null)
+        kexts=$(printf '%s\n' "$loaded" \
             | awk 'NR > 1 { for (i = 2; i <= NF; i++) if ($i ~ /^\(/ && $(i - 1) ~ /\./) { print $(i - 1); break } }' | grep -v '^com\.apple\.' | sort -u)
         n=$(printf '%s' "$kexts" | grep -c .)
+        [ -n "$loaded" ] || f_status error
+        f_evidence command "kmutil showloaded --list-only" "${kexts:-$( [ -n "$loaded" ] && echo 'only com.apple.*' || echo 'no output')}"
         if [ "$n" -gt 0 ]; then
             warn "Third-party kernel extensions loaded ($n kexts)" "# kexts run in the kernel and need reduced security on Apple silicon: ask the vendor for a system extension"
             info "Kernel extensions: $(printf '%s' "$kexts" | tr '\n' ' ')"
@@ -497,7 +605,7 @@ check_extensions() {
             ok "No third-party kernel extensions loaded"
         fi
     else
-        info "kmutil not available"
+        f_status error; info "kmutil not available"
     fi
     if command -v systemextensionsctl >/dev/null 2>&1; then
         local ext
@@ -523,6 +631,7 @@ check_screenlock() {
         n=$((n + 1))
         # macOS 13+: "screenLock delay is immediate" / "... is 300 seconds" / "screenLock is off"
         st=$(_as_user "$u" sysadminctl -screenLock status 2>&1)
+        f_resource user "$u"; f_evidence command "sysadminctl -screenLock status" "$st"
         case $st in
             *"screenLock is off"*)
                 warn "Screen lock off for '$u' — waking the screen asks for no password" "$how → Require password after screen saver begins or display is turned off: Immediately" ;;
@@ -532,7 +641,9 @@ check_screenlock() {
                 delay=$(printf '%s\n' "$st" | sed -n 's/.*delay is \([0-9][0-9]*\) seconds.*/\1/p' | head -1)
                 if [ -n "$delay" ] && [ "$delay" -gt 300 ]; then
                     warn "Password asked only $delay seconds after the screen saver starts for '$u'" "$how → Require password: 5 minutes or less"
-                elif [ -n "$delay" ]; then ok "Password asked $delay seconds after the screen saver starts for '$u'"; fi ;;
+                elif [ -n "$delay" ]; then ok "Password asked $delay seconds after the screen saver starts for '$u'"
+                else v2_error "Screen lock state of '$u' could not be read"; fi ;;
+            *) v2_error "Screen lock state of '$u' could not be read" ;;
         esac
         # Minutes until the screen saver or display sleep, whichever comes first
         idle=$(_defaults "/Library/Managed Preferences/com.apple.screensaver" idleTime)
@@ -541,6 +652,7 @@ check_screenlock() {
         mi=""
         [ "$idle" -gt 0 ] && mi=$(( (idle + 59) / 60 ))
         case $ds in ''|*[!0-9]*|0) ;; *) if [ -z "$mi" ] || [ "$ds" -lt "$mi" ]; then mi=$ds; fi ;; esac
+        f_resource user "$u"; f_evidence command "defaults read com.apple.screensaver, pmset -g" "idleTime $idle s, displaysleep ${ds:-unknown}"
         if [ -z "$mi" ]; then
             warn "Screen never locks by itself for '$u' (screen saver and display sleep off)" "$how → Start Screen Saver when inactive: 20 minutes or less"
         elif [ "$mi" -gt 30 ]; then
@@ -549,7 +661,7 @@ check_screenlock() {
             ok "Screen saver or display sleep after $mi minutes for '$u'"
         fi
     done
-    [ "$n" -gt 0 ] || info "No local user accounts found"
+    [ "$n" -gt 0 ] || { f_status error; info "No local user accounts found"; }
     return 0
 }
 
@@ -608,6 +720,7 @@ _ts_report() {
     hits=$(_ts_hits "$certs")
     [ -n "$hits" ] || return 0
     while IFS='	' read -r sev inc name ref _b64; do
+        f_resource certificate "$name"
         if [ "$sev" = WARN ]; then warn "Distrusted certificate in $1: $name [$inc]" "$2  # $ref"
         else fail "Distrusted certificate in $1: $name [$inc]" "$2  # $ref"; fi
     done <<< "$hits"
@@ -622,6 +735,9 @@ _ts_report() {
 _ts_keychain() {
     local kc=$1 certs hits sev inc name ref b64 sha1
     certs=$(security find-certificate -a -p "$kc" 2>/dev/null | _pem_certs)
+    if [ -z "$certs" ] && [ "$kc" = "$SYSTEM_ROOTS_KEYCHAIN" ]; then
+        f_resource trust_store "$kc"; v2_error "$(basename "$kc") could not be read"
+    fi
     _ts_count "$certs"
     hits=$(_ts_hits "$certs")
     [ -n "$hits" ] || return 0
@@ -630,6 +746,7 @@ _ts_keychain() {
             info "$name is in $(basename "$kc") — Apple blocks the compromised chain in TLS; keep macOS updated [$inc]"
         else
             sha1=$(printf '%s' "$b64" | base64 --decode 2>/dev/null | _sha1 | awk '{ print toupper($1) }')
+            f_resource certificate "$name"
             fail "Distrusted certificate added to $(basename "$kc"): $name [$inc]" "sudo security delete-certificate -Z $sha1 \"$kc\"  # $ref"
             TS_FOUND=1
         fi
@@ -638,7 +755,7 @@ _ts_keychain() {
 
 check_truststore() {
     section "Trust Stores"
-    if [ ! -f "$ROOT_DIR/lib/data/distrusted-certs.tsv" ]; then info "Distrusted certificate list not found"; return 0; fi
+    if [ ! -f "$ROOT_DIR/lib/data/distrusted-certs.tsv" ]; then f_status error; info "Distrusted certificate list not found"; return 0; fi
     info "Distrusted certificate list: $(grep -vcE '^[[:space:]]*(#|$)' "$ROOT_DIR/lib/data/distrusted-certs.tsv") entries"
     TS_CHECKED=0; TS_FOUND=0
     local kc f
@@ -671,7 +788,7 @@ check_truststore() {
 }
 
 _ts_summary() {
-    if [ "$TS_CHECKED" -eq 0 ]; then info "No certificate stores found to check"
+    if [ "$TS_CHECKED" -eq 0 ]; then f_status error; info "No certificate stores found to check"
     elif [ "$TS_FOUND" -eq 0 ]; then ok "No distrusted CA certificates trusted ($TS_CHECKED certificates checked)"; fi
 }
 
@@ -684,6 +801,7 @@ $IS_ROOT || echo "[WARN] Not running as root — some checks will be incomplete.
 
 for m in $MODULES; do
     if [ -n "$CHECKS" ]; then case " $CHECKS " in *" $m "*) ;; *) continue ;; esac; fi
+    _f_module "$m"
     "check_$m"
 done
 
@@ -740,11 +858,12 @@ _overall_score() { echo "$SCORE"; }
 
 STAMP=$(date +%Y%m%d_%H%M%S)
 N_FORMATS=0
-for f in $JSON $HTML $TXT $SARIF $CSV; do $f && N_FORMATS=$((N_FORMATS + 1)); done
+for f in $JSON $JSON_V2 $HTML $TXT $SARIF $CSV; do $f && N_FORMATS=$((N_FORMATS + 1)); done
 # Same rule as anzen.sh _report_path
 _report_path() {
     local base
-    if [ -z "$OUTPUT" ]; then echo "$ROOT_DIR/reports/anzen_$STAMP.$1"
+    if [ -z "$OUTPUT" ] && [ "$1" = v2.json ]; then echo "$ROOT_DIR/reports/anzen-v2_$STAMP.json"
+    elif [ -z "$OUTPUT" ]; then echo "$ROOT_DIR/reports/anzen_$STAMP.$1"
     elif [ "$N_FORMATS" -le 1 ]; then echo "$OUTPUT"
     else
         base=$OUTPUT
@@ -753,6 +872,18 @@ _report_path() {
         echo "$base.$1"
     fi
 }
+# The shared v2 writer, with the findings and the host name of this edition. A
+# subshell: the names it sets are used by the other reports too
+write_json_v2() (
+    # shellcheck source=../lib/remediate.sh
+    . "$ROOT_DIR/lib/remediate.sh"
+    _hostname() { { hostname -s 2>/dev/null || hostname; } | tr '[:upper:]' '[:lower:]'; }   # as in write_json
+    # shellcheck disable=SC2034  # read by lib/report_json_v2.sh
+    { ANZEN_DIR=$ROOT_DIR; OS_ID=macos; OS_VERSION=$(sw_vers -productVersion 2>/dev/null); }
+    FINDINGS_FILE="$V2_DIR/findings"
+    : >> "$FINDINGS_FILE"
+    generate_json_v2_report "$1"
+)
 # _write_report LABEL EXT GENERATOR LIBFILE
 _write_report() {
     local path; path=$(_report_path "$2")
@@ -769,6 +900,7 @@ _write_report() {
 $HTML  && _write_report HTML html generate_html_report report_html.sh
 $TXT   && _write_report Text txt generate_txt_report report_txt.sh
 $JSON  && _write_report JSON json write_json ""
+$JSON_V2 && _write_report "JSON v2" v2.json write_json_v2 report_json_v2.sh
 $SARIF && _write_report SARIF sarif.json generate_sarif_report report_sarif.sh
 $CSV   && _write_report CSV csv generate_csv_report report_csv.sh
 if [ -n "$HISTORY" ]; then
