@@ -23,7 +23,7 @@ jobs:
         run: |
           tar -C src -c . | docker run --rm -i --entrypoint sh koalaman/shellcheck-alpine:v0.10.0 -c '
             mkdir -p /w && cd /w && tar x &&
-            shellcheck -S warning anzen.sh anzen-tui.sh install.sh lib/*.sh lib/checks/*.sh lib/checks/runtimes/*.sh macos/anzen-macos.sh tests/macos/check-ids.sh'
+            shellcheck -S warning anzen.sh anzen-tui.sh install.sh lib/*.sh lib/checks/*.sh lib/checks/runtimes/*.sh lib/checks/runtimes/k8s/*.sh macos/anzen-macos.sh tests/macos/check-ids.sh'
 
       - name: Test (bats)
         run: |

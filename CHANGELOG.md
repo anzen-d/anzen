@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `--json-v2`: a JSON report with severity, evidence, remediation steps and
+  indicative ISO 27001:2022 / NIS2 references per finding (Linux edition). The
+  v1 report and the finding IDs do not change. Format: `docs/finding-v2.md`.
+- `lib/data/checks.tsv`: ID, severity, title and CIS section of every check.
+- `controls.tsv` also has ISO/IEC 27001:2022 Annex A and NIS2 Article 21(2)
+  references. `docs/compliance.md` explains what they show and what they do not.
+- `--ansible` writes the fixes as an Ansible playbook, with the same steps held
+  back as MANUAL and the same backups as `remediate.sh`. Text from the audited
+  host is never evaluated as a template.
+- Kubernetes: RBAC, pod security, network exposure and kubeadm control plane
+  checks (CIS Kubernetes Benchmark 2.0), with a read-only role in
+  `docs/kubernetes.md`.
 - `proxmox` plugin for Proxmox VE nodes. It reads the local API with
   `pvesh` (no token, no network connection) and warns about: pam/pve users
   without a second factor (OpenID users are skipped; recovery keys alone do

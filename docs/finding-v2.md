@@ -28,6 +28,10 @@ remedy "kubectl delete clusterrolebinding $(_q "$binding")  # review first"
 | `f_status STATUS` | `error`, `manual` or `not_applicable` instead of the status that follows from the level |
 | `f_cvss VERSION SCORE VECTOR` | Published score of a known vulnerability |
 
+Make the calls in the same subshell as the finding: set outside a `cmd | while`
+loop, they stay pending and end up on the next finding. Without `f_evidence`,
+the message itself is the evidence.
+
 A check that could not run uses `f_status error` with `warn`: it is never a pass.
 
 ## Metadata file
@@ -49,6 +53,8 @@ When the line counts differ, the writer ignores the metadata and says so.
 
 A finding with an `f_check` name is looked up by CHECK_ID, all others by
 section and message. CIS_BENCHMARK is `name|version|section` or `-`.
+`CIS Ubuntu Linux 24.04 LTS Benchmark` is written only for an Ubuntu 24.04 host,
+because the numbers differ elsewhere. Docker and Kubernetes ones are always written.
 Without a line, the check is `<section>.other`, with severity `high` for FAIL,
 `medium` for WARN and `info` for OK.
 

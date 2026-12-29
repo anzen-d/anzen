@@ -177,6 +177,9 @@ mostly with a copy-paste fix. Full list in [docs/modules.md](docs/modules.md).
 | [Modules](docs/modules.md) | Every check, pentest modules, CVE scanning, custom checks |
 | [Plugins](plugins/README.md) | Optional modules: backup age, remote certificate expiry, Nginx Proxy Manager |
 | [Reports & history](docs/reports.md) | Report formats, finding IDs, baselines, accepted risks, dashboard, remediation |
+| [Kubernetes](docs/kubernetes.md) | Cluster checks and the read-only role they need |
+| [Finding format v2](docs/finding-v2.md) | `--json-v2`: severity, evidence, remediation steps |
+| [ISO 27001 & NIS2 references](docs/compliance.md) | What the references show, and what they do not |
 | [Configuration](docs/configuration.md) | Every `anzen.conf` setting |
 | [Fleet, scheduling & CI](docs/fleet.md) | `--remote`, cron schedules, CI pipelines |
 | [Windows](docs/windows.md) | The PowerShell edition |

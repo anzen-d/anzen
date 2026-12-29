@@ -28,7 +28,7 @@ endif
 		anzen.sh anzen-tui.sh install.sh \
 		lib/*.sh \
 		lib/checks/*.sh \
-		lib/checks/runtimes/*.sh \
+		lib/checks/runtimes/*.sh lib/checks/runtimes/k8s/*.sh \
 		macos/anzen-macos.sh tests/macos/check-ids.sh
 	@echo "Lint complete."
 
@@ -46,5 +46,5 @@ docker:
 
 clean:
 	@rm -f reports/anzen_*.html reports/anzen_*.txt reports/anzen_*.json \
-	        reports/remediate_*.sh
+	        reports/anzen-v2_*.json reports/remediate_*.sh reports/remediate_*.yml
 	@echo "Cleaned reports/"

@@ -38,7 +38,7 @@ jobs:
       - name: shellcheck
         run: |
           docker run --rm -v "$PWD":/code -w /code koalaman/shellcheck-alpine:v0.10.0 \
-            shellcheck -S warning anzen.sh anzen-tui.sh install.sh lib/*.sh lib/checks/*.sh lib/checks/runtimes/*.sh tests/distro-matrix.sh macos/anzen-macos.sh tests/macos/check-ids.sh packaging/*.sh
+            shellcheck -S warning anzen.sh anzen-tui.sh install.sh lib/*.sh lib/checks/*.sh lib/checks/runtimes/*.sh lib/checks/runtimes/k8s/*.sh tests/distro-matrix.sh macos/anzen-macos.sh tests/macos/check-ids.sh packaging/*.sh
       - name: macOS edition under Bash 3.2
         run: |
           docker run --rm -v "$PWD":/code -w /code --entrypoint sh bash:3.2 -c \
