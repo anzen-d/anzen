@@ -20,6 +20,21 @@ All notable changes to this project are documented here. The format follows
   not count as a limit, and an API path without an answer is INFO.
 
 ### Fixed
+- Kubernetes: a check whose `kubectl` call fails (RBAC, timeout) is now a WARN
+  "Could not check ...". Before, every check read the empty answer as OK, so
+  an audit without rights showed a clean cluster. A login that could not run
+  `kubectl cluster-info` had the whole cluster skipped without a message.
+- Kubernetes: etcd encryption was always OK. It is now OK only when every API
+  server pod has `--encryption-provider-config`, or OpenShift reports an
+  encryption type other than `identity`.
+- Kubernetes: anonymous access is tested with a request without credentials
+  (needs `curl`). Before, `kubectl` sent the ones from kubeconfig, so every
+  cluster got the WARN.
+- Kubernetes: the default service account check used a query that `kubectl`
+  refuses, so it was always OK. A namespace that does not set the field now
+  counts as enabled.
+- Kubernetes: a pod with plain environment variables is no longer reported as
+  having secrets in them.
 - SSH: `remediate.sh` no longer pins `Ciphers`, `MACs` and `KexAlgorithms`
   when they are not set. The pinned list removed the post-quantum key
   exchange that newer OpenSSH versions use by default. The finding is now

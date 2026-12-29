@@ -39,7 +39,9 @@ run_docker_security_check() {
     fi
 
     # ── Kubernetes ────────────────────────────────────────────────────────────
-    if command -v kubectl &>/dev/null && kubectl cluster-info &>/dev/null 2>&1; then
+    # /version answers any login; cluster-info needs to list services in
+    # kube-system, so with few rights the whole cluster was skipped in silence
+    if command -v kubectl &>/dev/null && kubectl get --raw /version &>/dev/null; then
         found_any=true
         info "Runtime detected: Kubernetes"
         _k8s_checks
