@@ -27,10 +27,15 @@ remedy "kubectl delete clusterrolebinding $(_q "$binding")  # review first"
 | `f_evidence_redacted TYPE SOURCE` | Same for a secret: the value is never passed |
 | `f_status STATUS` | `error`, `manual` or `not_applicable` instead of the status that follows from the level |
 | `f_cvss VERSION SCORE VECTOR` | Published score of a known vulnerability |
+| `f_cut CHECK_ID...` | The list of these checks stopped at its limit, so there can be more findings |
 
 Make the calls in the same subshell as the finding: set outside a `cmd | while`
 loop, they stay pending and end up on the next finding. Without `f_evidence`,
 the message itself is the evidence.
+
+`f_cut` is not about the next finding. Call it when the list reached its limit
+(`head -10`, `break`), also when nothing was found among the first ones:
+`[ "$n" -lt 10 ] || f_cut secrets.files.env`.
 
 A check that could not run uses `f_status error` with `warn`: it is never a pass.
 
@@ -44,6 +49,9 @@ same order; `_record_as` writes both. Tab-separated:
 Fields may be empty. CVSS is `version|score|vector`. EVIDENCE items are
 separated by byte 0x1e, their fields (type, source, value, redacted) by 0x1f.
 When the line counts differ, the writer ignores the metadata and says so.
+
+`$FINDINGS_FILE.run` has the lines of `coverage` as `KIND  NAME`: `run`, `not_selected` or
+`failed` with a module, `cut` with a check.
 
 ## Data files
 
@@ -78,8 +86,24 @@ controls and NIS2 Article 21(2) points, comma-separated, `-` for none.
   "tool": {"name": "anzen", "version": "0.34.0"},
   "asset": {"asset_id": "host/web-01", "hostname": "web-01", "os": "Debian 13", "kernel": "6.12.0", "arch": "x86_64"},
   "generated_at": "2026-12-29T14:00:00Z",
+  "coverage": {"privileged": true, "modules_run": ["ssh", "secrets"], "modules_not_selected": ["tls"], "modules_failed": [], "checks_cut": ["secrets.files.env"]},
   "findings": []
 }
 ```
+
+`coverage` says what the run covered, one line in the file:
+
+| Field | Meaning |
+|-------|---------|
+| `privileged` | The audit ran as root or Administrator. If not, a check can miss what it may not read |
+| `modules_run` | Modules that ran to their end |
+| `modules_not_selected` | Left out with `--check`, `-Check` or `EXCLUDE_CHECKS` |
+| `modules_failed` | Selected, but not loaded or stopped before the end |
+| `checks_cut` | Checks whose list stopped at a limit (`f_cut`): there can be more findings |
+
+It is optional. Without it, a program must not conclude anything from a finding that is
+not there. With it, a module in `modules_run` can still have skipped a check, for example
+because the software is not installed: only a result with that `check_id` shows that it ran.
+The macOS and Windows editions have no check with a limit, so their `checks_cut` is empty.
 
 The file is meant for other programs to read: anzen itself only writes it.

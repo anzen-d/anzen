@@ -64,6 +64,7 @@ run_tls_check() {
         -type f \( -name "*.crt" -o -name "*.pem" -o -name "fullchain.pem" \) \
         ! -name "*ca*" ! -name "*chain*" \
         2>/dev/null | head -20)
+    [ "${#cert_files[@]}" -lt 20 ] || f_cut tls.certificate.expiry tls.certificate.weak_key tls.certificate.weak_signature tls.certificate.missing_san
 
     local checked=0
 

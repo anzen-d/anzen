@@ -31,9 +31,40 @@
       }
     },
     "generated_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+    "coverage": {
+      "description": "What the run covered. Not there when the writer does not know it: then nothing can be concluded from a missing finding.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["privileged", "modules_run", "modules_not_selected", "modules_failed", "checks_cut"],
+      "properties": {
+        "privileged": {
+          "description": "The audit ran as root or Administrator. Without it, a check can miss what it may not read.",
+          "type": "boolean"
+        },
+        "modules_run": {
+          "description": "Modules that ran to their end. A check inside can still have been skipped, for example because the software is not there.",
+          "$ref": "#/$defs/modules"
+        },
+        "modules_not_selected": {"$ref": "#/$defs/modules"},
+        "modules_failed": {"description": "Selected, but not loaded or stopped before the end.", "$ref": "#/$defs/modules"},
+        "checks_cut": {
+          "description": "The check_id of each check that stopped at a limit: there can be more findings than the report has.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$"}
+        }
+      }
+    },
     "findings": {
       "type": "array",
       "items": {"$ref": "finding-v2.schema.json"}
+    }
+  },
+  "$defs": {
+    "modules": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[a-z0-9_]+$"}
     }
   }
 }

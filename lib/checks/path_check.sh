@@ -96,5 +96,6 @@ run_path_check_check() {
         done < <(find "$dir" -maxdepth 1 -type f 2>/dev/null)
     done
 
+    [ "$writable_bins" -lt 5 ] || f_cut path.binaries.owner
     [ "$writable_bins" -eq 0 ] && ok "All binaries in PATH are root-owned"
 }

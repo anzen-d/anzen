@@ -368,6 +368,35 @@ $a x
 7s/"id": "[a-z-]*/&$LONG/
 EDITS
     [ "$n" -eq 20 ]
+    # What the run covered: the line before the findings, and nothing like it
+    printf 'run\tssh\nrun\tmy-check\ncut\ta.b\ncut\ta.c\ncut\tnot a name\nnot_selected\ttls\nfailed\tcve\n' > "$FINDINGS_FILE.run"
+    local cov="$T/coverage.json"
+    generate_json_v2_report "$cov"; valid_v2 "$cov"
+    [[ "$(sed -n 6p "$cov")" =~ ^'  "coverage": {"privileged": '(true|false)', "modules_run": ["ssh", "my_check"], "modules_not_selected": ["tls"], "modules_failed": ["cve"], "checks_cut": ["a.b", "a.c"]},'$ ]]
+    check_json_v2_report "$cov" web1 host/web1 | cmp - "$cov"
+    n=0
+    while IFS= read -r e; do
+        sed "$e" "$cov" > "$T/bad.json"
+        ! cmp -s "$cov" "$T/bad.json" || { echo "no change: $e"; return 1; }
+        ! check_json_v2_report "$T/bad.json" web1 host/web1 > /dev/null || { echo "accepted: $e"; return 1; }
+        n=$((n + 1))
+    done <<'EDITS'
+6s/.*/&\n&/
+6s/,$//
+6{h;d};7{G}
+6s/: \(true\|false\)/: "true"/
+6s/"tls"/"ssh"/
+6s/"a.c"/"a.b"/
+6s/"a.c"/"ab"/
+6s/"cve"/"CVE"/
+6s/"cve"/"cve", /
+6s/"modules_failed": [^ ]* //
+6s/}/, "x": 1}/
+EDITS
+    [ "$n" -eq 11 ]
+    : > "$FINDINGS_FILE"; : > "$FINDINGS_FILE.meta"
+    generate_json_v2_report "$cov"                      # no findings
+    check_json_v2_report "$cov" web1 host/web1 | cmp - "$cov"
     # Control and NUL bytes, invalid UTF-8
     local l k='"title": "'; l=$(sed -n 7p "$good")
     for e in '\001' '\000' '\377' '\300\200' '\355\240\200'; do

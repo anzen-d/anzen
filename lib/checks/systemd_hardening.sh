@@ -31,6 +31,7 @@ run_systemd_hardening_check() {
         info "No applicable running services found"
         return
     fi
+    [ "$(grep -c . <<< "$services")" -lt 20 ] || f_cut systemd.service.sandbox
 
     local unprotected=0
     while IFS= read -r svc; do
@@ -74,6 +75,7 @@ run_systemd_hardening_check() {
         | grep -vE '^(systemd-|getty|NetworkManager|wpa_supplicant|chronyd|ntpd|rsyslog|sshd|docker|containerd|cron|dbus|polkit|udevd|journald|logind|resolved|networkd|timesyncd)' \
         | head -10)
 
+    [ "$(grep -c . <<< "$root_services")" -lt 10 ] || f_cut systemd.service.root_user
     if [ -n "$root_services" ]; then
         while IFS= read -r svc; do
             warn "Service running as root (consider DynamicUser=yes): $svc"

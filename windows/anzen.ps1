@@ -135,6 +135,7 @@ function Import-AcceptFile([string]$Path) {
 # Details of the next finding for the v2 report (docs/finding-v2.md): a check calls
 # these before Ok/Info/Warn/Fail, and Add-Finding stores and clears them
 $script:Module = 'anzen'
+$script:Coverage = $null   # what the run covered, for the v2 report. No check here cuts its list
 function Clear-Detail { $script:NextResource = $null; $script:NextEvidence = @() }
 Clear-Detail
 
@@ -1389,7 +1390,7 @@ function Write-JsonV2Report([string]$Path) {
     $asset = [ordered]@{ asset_id = "host/$hostName"; hostname = $hostName; os = "$($os.Name)"; kernel = "$($os.Version)"; arch = "$env:PROCESSOR_ARCHITECTURE" }
     $tool = [ordered]@{ name = 'anzen'; version = $AnzenVersion }
     Save-Text $Path ("{`n  `"schema_version`": `"2.0`",`n  `"tool`": $(ConvertTo-V2Json $tool),`n  `"asset`": $(ConvertTo-V2Json $asset),`n" +
-        "  `"generated_at`": `"$now`",`n  `"findings`": [" + $(if ($lines) { "`n" + (@($lines) -join ",`n") + "`n  " }) + "]`n}`n")
+        "  `"generated_at`": `"$now`",`n" + $(if ($script:Coverage) { "  `"coverage`": $(ConvertTo-V2Json $script:Coverage),`n" }) + "  `"findings`": [" + $(if ($lines) { "`n" + (@($lines) -join ",`n") + "`n  " }) + "]`n}`n")
 }
 
 # Plain-text report, same layout as lib/report_txt.sh
@@ -1811,10 +1812,13 @@ if (-not $Quiet) {
 }
 if (-not (Test-Admin)) { Write-Warning 'Not running elevated — several checks will be incomplete.' }
 
+$script:Coverage = [ordered]@{ privileged = $false; modules_run = @(); modules_not_selected = @(); modules_failed = @(); checks_cut = @() }
+$script:Coverage.privileged = [bool](Test-Admin)
 foreach ($m in $Modules.Keys) {
-    if ($selected.Count -and $m -notin $selected) { continue }
+    if ($selected.Count -and $m -notin $selected) { $script:Coverage.modules_not_selected += $m; continue }
     $script:Module = $m; Clear-Detail
-    try { & $Modules[$m] } catch {
+    try { & $Modules[$m]; $script:Coverage.modules_run += $m } catch {
+        $script:Coverage.modules_failed += $m
         Section $m
         Clear-Detail
         Warn "Module $m failed: $($_.Exception.Message)" -Status error

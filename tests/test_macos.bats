@@ -276,6 +276,7 @@ PY
     [ "$(grep -v '"date"' "$o.v1.json")" = "$(grep -v '"date"' "$o.json")" ]
     V2="$o.v2.json"
     v2_valid "$V2"
+    grep -qE '^  "coverage": \{"privileged": (true|false), "modules_run": \["system", .*"compromise"\], "modules_not_selected": \[\], "modules_failed": \[\], "checks_cut": \[\]\},$' "$V2"
     grep -q '"asset": {"asset_id": "host/[^"]*", "hostname": "[^"]*", "os": "macOS 15.1"' "$V2"
     ! grep -F '.other"' "$V2" || false
     [[ "$(v2_finding 'macos.filevault.enabled')" == *'"module": "filevault"'*'"status": "fail", "severity": "high"'*'"source": "fdesetup status", "value": "FileVault is Off."'*'"requires_review": true'* ]]
@@ -294,6 +295,7 @@ PY
     V2="$BATS_TEST_TMPDIR/r.json"
     mac --check=sip --check=gatekeeper --check=sharing --check=accounts --check=screenlock --check=updates --check=system --check=truststore --json-v2 --output="$V2"
     v2_valid "$V2"
+    grep -q '"modules_run": \["system", "updates", .*"modules_not_selected": \["inventory", "xprotect", ' "$V2"
     [[ "$(v2_finding 'macos.sip.enabled')" == *'"type": "manual", "text": "Boot into Recovery, then: csrutil enable"'* ]]
     [[ "$(v2_finding 'macos.gatekeeper.enabled')" == *'"command": "sudo spctl --master-enable", "requires_review": false'* ]]
     [[ "$(v2_finding 'macos.system.restart')" == *'"command": "sudo shutdown -r now", "requires_review": true'* ]]

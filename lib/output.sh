@@ -21,7 +21,7 @@ CURRENT_SECTION="General"
 # Stand-ins for lib/finding.sh, so checks can call f_* without it
 if ! declare -F _f_record >/dev/null; then
     f_check() { :; }; f_resource() { :; }; f_asset() { :; }; f_status() { :; }; f_cvss() { :; }
-    f_evidence() { :; }; f_evidence_redacted() { :; }; _f_record() { :; }
+    f_evidence() { :; }; f_evidence_redacted() { :; }; f_cut() { :; }; _f_record() { :; }
 fi
 
 # _sysctl KEY — value of a kernel parameter; reads /proc/sys directly when the

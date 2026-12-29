@@ -593,8 +593,9 @@ Describe 'JSON v2 report' {
         Warn "Share 'Bücher 東京' gives Everyone full access" "Revoke-SmbShareAccess -Name 'a' -Force" 6>$null
         Ok 'SMBv1 server disabled' 6>$null
         $script:Section = 'Other'; Warn 'No line in checks.tsv' '# Ask the owner' -Status error 6>$null
+        $script:Coverage = [ordered]@{ privileged = $true; modules_run = @('smb', 'rdp'); modules_not_selected = @('laps'); modules_failed = @(); checks_cut = @() }
         $out = Join-Path $TestDrive 'fixture.json'
-        Write-JsonV2Report $out
+        try { Write-JsonV2Report $out } finally { $script:Coverage = $null }
         $text = [IO.File]::ReadAllText($out) -replace '\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', '2026-01-02T03:04:05Z' `
             -replace '"arch": "[^"]*"', '"arch": "AMD64"' -replace '"version": "\d+\.\d+\.\d+"', '"version": "9.9.9"'
         $want = [IO.File]::ReadAllText([IO.Path]::Combine($root, 'tests', 'fixtures', 'windows-v2.json')) -replace "`r", ''
@@ -694,5 +695,19 @@ Describe 'JSON v2 report' {
         $findings = @(($text | ConvertFrom-Json).findings)
         $findings.Count | Should -BeGreaterThan 20
         @($findings | Where-Object title -like 'Module * failed*').Count | Should -Be 0
+        @(($text | ConvertFrom-Json).coverage.modules_run).Count | Should -Be 24
+    }
+    It 'says which modules ran, were not selected or failed' {
+        # A copy of the script with three small modules: no check of this machine
+        $text = [IO.File]::ReadAllText([IO.Path]::Combine($root, 'windows', 'anzen.ps1'))
+        $start = $text.IndexOf('$Modules = [ordered]@{'); $end = $text.IndexOf("`n}", $start)
+        $text = $text.Substring(0, $start) + "function Test-Admin { `$true }`nfunction Good { Section 'SMB'; Ok 'SMBv1 server disabled' }`nfunction Bad { throw 'x' }`n" +
+            "`$Modules = [ordered]@{ smb = 'Good'; rdp = 'Bad'; uac = 'Good'" + $text.Substring($end)
+        New-Item -ItemType Directory (Join-Path $TestDrive 'windows') | Out-Null
+        $copy = [IO.Path]::Combine($TestDrive, 'windows', 'anzen.ps1'); $out = Join-Path $TestDrive 'coverage.json'
+        [IO.File]::WriteAllText($copy, $text, (New-Object Text.UTF8Encoding $true))
+        & (Get-Process -Id $PID).Path -NoProfile -File $copy -Check smb,rdp -JsonV2 -Quiet -Offline -Output $out *> $null
+        $line = '  "coverage": {"privileged": true, "modules_run": ["smb"], "modules_not_selected": ["uac"], "modules_failed": ["rdp"], "checks_cut": []},'
+        [IO.File]::ReadAllLines($out)[5] | Should -BeExactly $line
     }
 }

@@ -5,6 +5,8 @@
 # (docs/finding-v2.md). A check calls f_* before ok/warn/fail/info; _record_as
 # in lib/output.sh then writes them as one line of $FINDINGS_FILE.meta:
 #   MODULE CHECK_ID STATUS ASSET_ID RESOURCE_TYPE RESOURCE_NAME CVSS EVIDENCE
+# $FINDINGS_FILE.run says what the run covered, as "KIND<TAB>NAME": "run",
+# "not_selected" or "failed" with a module, "cut" with a check.
 # No subprocess here: this runs for every finding.
 
 _F_MODULE=""
@@ -48,6 +50,10 @@ _f_evidence_add() {
 }
 f_evidence()          { _f_evidence_add "${1:-}" "${2:-}" "${3:-}" false; }
 f_evidence_redacted() { _f_evidence_add "${1:-}" "${2:-}" "[redacted]" true; }
+
+# f_cut CHECK_ID... — the list of findings of these checks stopped at its limit, so
+# there can be more. Not tied to the next finding
+f_cut() { printf 'cut\t%s\n' "$@" >> "${FINDINGS_FILE}.run"; }
 
 # _f_record LEVEL [accepted] — write the line for the finding just recorded.
 # STATUS stays empty for a plain INFO: the report leaves it out

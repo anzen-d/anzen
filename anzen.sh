@@ -279,9 +279,9 @@ FINDINGS_FILE=$(umask 077; mktemp /tmp/anzen_findings.XXXXXX)
 # Per-module run time, "MODULE<TAB>SECONDS" (summary and JSON report)
 TIMES_FILE="${FINDINGS_FILE}.times"
 export FINDINGS_FILE TIMES_FILE
-trap 'rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "${FINDINGS_FILE}.meta" "$TIMES_FILE"' EXIT
+trap 'rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "${FINDINGS_FILE}.meta" "${FINDINGS_FILE}.run" "$TIMES_FILE"' EXIT
 # Details for the v2 report: owner only, and never through an existing link
-( umask 077; set -C; : > "${FINDINGS_FILE}.meta" ) || exit 1
+( umask 077; set -C; : > "${FINDINGS_FILE}.meta"; : > "${FINDINGS_FILE}.run" ) || exit 1
 
 # ── Load libraries ────────────────────────────────────────────────────────────
 source "$ANZEN_DIR/lib/os_detect.sh"
@@ -412,12 +412,14 @@ done
 # ── Plugins and custom checks ────────────────────────────────────────────────
 # _load_module_file FILE — source a plugin or custom check and add it to
 # ALL_MODULES. They run as root, so the anzen.conf ownership rule applies
+UNLOADED_MODULES=()
 _load_module_file() {
     local f=$1 name
     name=$(basename "$f" .sh)
-    _trusted_file "$f" || return 0
+    _trusted_file "$f" || { UNLOADED_MODULES+=("$name"); return 0; }
     if ! bash -n "$f" 2>/dev/null; then
         echo "[WARN] Syntax error in $f — skipping" >&2
+        UNLOADED_MODULES+=("$name")
         return 0
     fi
     # A second ssh.sh would replace run_ssh_check and run it twice
@@ -494,7 +496,7 @@ _run_module() {
 # ── Run checks ────────────────────────────────────────────────────────────────
 if $PARALLEL; then
     PARALLEL_DIR=$(umask 077; mktemp -d /tmp/anzen_parallel.XXXXXX)
-    trap 'rm -rf "$PARALLEL_DIR" "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "${FINDINGS_FILE}.meta" "$TIMES_FILE"' EXIT
+    trap 'rm -rf "$PARALLEL_DIR" "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "${FINDINGS_FILE}.meta" "${FINDINGS_FILE}.run" "$TIMES_FILE"' EXIT
 
     for mod in "${ALL_MODULES[@]}"; do
         _should_run "$mod" || continue
@@ -514,12 +516,24 @@ if $PARALLEL; then
         [ -f "$PARALLEL_DIR/${mod}.findings" ] && cat "$PARALLEL_DIR/${mod}.findings" >> "$FINDINGS_FILE"
         # shellcheck disable=SC2031
         [ -f "$PARALLEL_DIR/${mod}.findings.meta" ] && cat "$PARALLEL_DIR/${mod}.findings.meta" >> "${FINDINGS_FILE}.meta"
+        # shellcheck disable=SC2031
+        [ -f "$PARALLEL_DIR/${mod}.findings.run" ] && cat "$PARALLEL_DIR/${mod}.findings.run" >> "${FINDINGS_FILE}.run"
     done
 else
     for mod in "${ALL_MODULES[@]}"; do
         _run_module "$mod"
     done
 fi
+# For the v2 report. A selected module without a run time did not reach its end
+# shellcheck disable=SC2031
+{
+    for mod in "${ALL_MODULES[@]}"; do
+        if ! _should_run "$mod"; then printf 'not_selected\t%s\n' "$mod"
+        elif cut -f1 "$TIMES_FILE" 2>/dev/null | grep -qxF -- "$mod"; then printf 'run\t%s\n' "$mod"
+        else printf 'failed\t%s\n' "$mod"; fi
+    done
+    for mod in "${UNLOADED_MODULES[@]}"; do printf 'failed\t%s\n' "$mod"; done
+} >> "${FINDINGS_FILE}.run"
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 print_summary

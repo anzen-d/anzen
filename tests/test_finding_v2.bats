@@ -237,11 +237,11 @@ q() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); f=d["findings
 
 @test "output.sh alone: f_* do nothing, no meta file" {
     run bash -c 'set -u; source "$1/lib/output.sh"; FINDINGS_FILE=$2; f_check a.b; f_status error; f_resource a b
-        f_asset a/b; f_cvss 1 2 3; f_evidence a b c; f_evidence_redacted a b; warn "x"' _ "$ANZEN_DIR" "$WORK/alone"
+        f_asset a/b; f_cvss 1 2 3; f_evidence a b c; f_evidence_redacted a b; f_cut a.b; warn "x"' _ "$ANZEN_DIR" "$WORK/alone"
     [ "$status" -eq 0 ]
     [ "$output" = "[WARN] x" ]
     [ -s "$WORK/alone" ]
-    [ ! -e "$WORK/alone.meta" ]
+    [ ! -e "$WORK/alone.meta" ] && [ ! -e "$WORK/alone.run" ]
 }
 
 # ── anzen.sh ──────────────────────────────────────────────────────────────────
@@ -265,6 +265,74 @@ custom_conf() {
     [ "$(q '[(x["module"], x["check_id"], x["status"]) for x in f]')" = "[('site_a', 'site.a', 'fail'), ('site_b', 'site.b', 'error')]" ]
 }
 
+@test "coverage: modules that ran, were not selected or failed, and cut lists" {
+    need_python
+    # Without any module nobody knows what ran
+    f_cut a.b
+    report
+    [ "$(q '"coverage" in d')" = False ]
+
+    custom_conf
+    echo 'run_site_c_check() { section "Site C"; : | { f_cut site.c site.d; f_cut site.c; }; ok "c"; }' > "$WORK/cc/site_c.sh"
+    echo 'run_site_d_check() { section "Site D"; exit 3; }' > "$WORK/cc/site_d.sh"
+    echo 'run_site_e_check() { (' > "$WORK/cc/site_e.sh"
+    echo 'EXCLUDE_CHECKS="site_b"' >> "$WORK/c.conf"
+    local all=(--check=site_a --check=site_b --check=site_c)
+    run "$ANZEN_DIR/anzen.sh" --config="$WORK/c.conf" "${all[@]}" --json-v2 --output="$WORK/r.json"
+    valid "$WORK/r.json"
+    [ "$(q 'd["coverage"]["modules_run"], d["coverage"]["modules_failed"], d["coverage"]["checks_cut"]')" = \
+        "(['site_a', 'site_c'], ['site_e'], ['site.c', 'site.d'])" ]
+    [ "$(q '"site_b" in d["coverage"]["modules_not_selected"], "ssh" in d["coverage"]["modules_not_selected"], d["coverage"]["privileged"]')" = \
+        "(True, True, $([ "$(id -u)" -eq 0 ] && echo True || echo False))" ]
+    # A module that ends the whole process: seen only when it runs in its own
+    run "$ANZEN_DIR/anzen.sh" --config="$WORK/c.conf" "${all[@]}" --check=site_d --parallel --json-v2 --output="$WORK/r.json"
+    valid "$WORK/r.json"
+    [ "$(q 'd["coverage"]["modules_run"], d["coverage"]["modules_failed"], d["coverage"]["checks_cut"]')" = \
+        "(['site_a', 'site_c'], ['site_d', 'site_e'], ['site.c', 'site.d'])" ]
+}
+
+@test "every f_cut names a check in checks.tsv, also in plugins" {
+    local id n=0
+    for id in $(grep -rhoE 'f_cut [a-z0-9_. ]+' "$ANZEN_DIR/lib/checks" "$ANZEN_DIR/plugins" | sed 's/^f_cut//'); do
+        n=$((n + 1))
+        awk -F'\t' -v id="$id" '$3 == id { f = 1 } END { exit !f }' "$ANZEN_DIR/lib/data/checks.tsv" || { echo "unknown: $id"; return 1; }
+    done
+    [ "$n" -eq 13 ]
+}
+
+@test "a list that reaches its limit is marked, a shorter one is not" {
+    source "$ANZEN_DIR/lib/checks/compiler.sh"
+    source "$ANZEN_DIR/lib/checks/secrets.sh"
+    source "$ANZEN_DIR/lib/checks/systemd_hardening.sh"
+    source "$ANZEN_DIR/lib/checks/files.sh"
+    source "$ANZEN_DIR/lib/checks/tls.sh"
+    source "$ANZEN_DIR/lib/checks/path_check.sh"
+    local n i dir="$WORK/bin2"; mkdir "$dir"
+    # find gives $n files that exist, systemctl gives $n services
+    find() { for ((i = 1; i <= n; i++)); do echo "$dir/f$i"; done; }
+    systemctl() { case "$1 $2" in "list-units "*) for ((i = 1; i <= n; i++)); do echo "app$i.service loaded"; done ;; esac; }
+    stat() { case "$2" in %U) echo nobody ;; *) echo 666 ;; esac; }
+    openssl() { return 1; }; ss() { :; }
+    for ((i = 1; i <= 50; i++)); do echo "password = abcdef" > "$dir/f$i"; done
+    cuts() { rm -f "$FINDINGS_FILE.run"; "run_$1_check" > /dev/null 2>&1; [ ! -f "$FINDINGS_FILE.run" ] || cut -f2 "$FINDINGS_FILE.run" | sort -u | tr '\n' ' '; }
+    n=4;  [ -z "$(cuts compiler)" ]
+    n=5;  [ "$(cuts compiler)" = "compiler.tools.temp_interpreter " ]
+    n=4;  [ -z "$(cuts secrets)" ]
+    n=10; [ "$(cuts secrets)" = "secrets.files.env secrets.files.hardcoded secrets.keys.permissions " ]
+    for ((i = 1; i <= 50; i++)); do echo "nothing" > "$dir/f$i"; done
+    n=9;  [[ "$(cuts secrets)" != *hardcoded* ]]
+    n=50; [[ "$(cuts secrets)" == *hardcoded* ]]        # nothing found among the first 50
+    n=9;  [ -z "$(cuts systemd_hardening)" ]
+    n=10; [ "$(cuts systemd_hardening)" = "systemd.service.root_user " ]
+    n=20; [ "$(cuts systemd_hardening)" = "systemd.service.root_user systemd.service.sandbox " ]
+    n=19; [ -z "$(cuts tls)" ]
+    n=20; [ "$(cuts tls)" = "tls.certificate.expiry tls.certificate.missing_san tls.certificate.weak_key tls.certificate.weak_signature " ]
+    n=4 WW_FILE_CAP=4; [ -z "$(cuts files)" ]
+    n=5 WW_FILE_CAP=4; [ "$(cuts files)" = "files.world_writable.file " ]
+    n=1;  [ -z "$(PATH="$dir:/usr/bin:/bin" cuts path_check)" ]
+    n=5;  [ "$(PATH="$dir:/usr/bin:/bin" cuts path_check)" = "path.binaries.owner " ]
+}
+
 @test "--json --json-v2: v1 report unaffected, two files, temp files gone" {
     need_python
     custom_conf
@@ -283,7 +351,7 @@ custom_conf() {
     grep -q '/anzen_findings\.' "$WORK/made"
     local made
     while IFS= read -r made; do
-        [ ! -e "$made" ] && [ ! -e "$made.meta" ] && [ ! -e "$made.tmp" ] || { echo "left behind: $made"; false; }
+        [ ! -e "$made" ] && [ ! -e "$made.meta" ] && [ ! -e "$made.tmp" ] && [ ! -e "$made.run" ] || { echo "left behind: $made"; false; }
     done < "$WORK/made"
 }
 
