@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- 26 lessons in the HTML report: Kubernetes, Proxmox VE and the docker group.
 - Windows edition: `-JsonV2` writes the finding v2 report; checks that could not
   run have the status `error`.
 - `--json-v2`: a JSON report with severity, evidence, remediation steps and
@@ -34,6 +35,7 @@ All notable changes to this project are documented here. The format follows
   not count as a limit, and an API path without an answer is INFO.
 
 ### Fixed
+- Kubernetes capability and memory findings no longer show the Docker lesson.
 - Checks that could not run (packages, debsecan, nmap, `ss`, `ip`, sudo, Samba,
   containers, unreachable targets) no longer read as OK.
 - An inactive UFW was reported as active.
