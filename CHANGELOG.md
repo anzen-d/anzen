@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `--json-v2`: the optional `coverage` line says which modules ran, were not
+  selected or failed, which lists were cut, and if the run had root rights.
 - `--json-v2` works with `--remote`: one checked v2 report per Linux, macOS or
   Windows host, mode 600.
 - `FLEET_HOST_TIMEOUT` (default 7200 seconds): a host that hangs no longer stops
