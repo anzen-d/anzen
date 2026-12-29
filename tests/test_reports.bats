@@ -289,12 +289,20 @@ print(len(rows))' "$REPORT_OUT"
     [ "$status" -eq 0 ]
 }
 
+# The control plane messages, one per row: "kube-apiserver|key|flag|kind|value|text"
+_k8s_flag_messages() {
+    sed -nE "/^_K8S_FLAGS='/,/^'/ s/^(kube-[^|]+|etcd)(\\|[^|]*){4}\\|(.+)\$/[k8s] \\1 does not have the expected setting: \\3/p" \
+        "$ANZEN_DIR/lib/checks/runtimes/k8s/control_plane.sh"
+}
+
 @test "lessons: every lesson still matches a section and a message of the checks" {
     # A lesson whose check was renamed or removed must fail here, not rot
     local sections msgs sre mre title dead=""
     sections=$(grep -rhoE '^[[:space:]]*section "[^"]+"' "$ANZEN_DIR"/lib/checks "$ANZEN_DIR"/plugins | sed -e 's/^[[:space:]]*section "//' -e 's/"$//')
     # CVE messages are built in awk: their severity words are in the split() list
     msgs=$(grep -rhE '(fail|warn) "|expl = "|split\("CRITICAL HIGH' "$ANZEN_DIR"/lib/checks "$ANZEN_DIR"/plugins)
+    # The control plane messages are built from the rows of _K8S_FLAGS
+    msgs+=$'\n'$(_k8s_flag_messages)
     while IFS=$'\t' read -r sre mre title _; do
         case "$sre" in ''|'#'*) continue ;; esac
         grep -qiE "^($sre)$" <<< "$sections" || dead="$dead [section: $title]"
@@ -302,6 +310,22 @@ print(len(rows))' "$REPORT_OUT"
     done < "$ANZEN_DIR/lib/data/lessons.tsv"
     echo "lessons that match nothing:$dead"
     [ -z "$dead" ]
+}
+
+@test "lessons: every Kubernetes finding gets a Kubernetes lesson, not one about Docker" {
+    # "adds capabilities" and "No memory limit" also match the lessons for one host
+    local msgs line n=0 bad=""
+    msgs=$(grep -rhoE '(fail|warn) "\[k8s\] [^"]+' "$ANZEN_DIR/lib/checks/runtimes" | sed -E 's/^(fail|warn) "//' \
+        | grep -vE 'Could not |\$component does not have')
+    msgs+=$'\n'$(_k8s_flag_messages)
+    section "Container Security"
+    while IFS= read -r line; do warn "$line"; n=$((n + 1)); done <<< "$msgs"
+    [ "$n" -gt 60 ]
+    while IFS=$'\t' read -r line title _; do
+        [[ "$title" == *Kubernetes* ]] || bad="$bad [$line: $title]"
+    done < <(paste <(printf '%s\n' "$msgs") <(_findings_lessons))
+    echo "no Kubernetes lesson:$bad"
+    [ -z "$bad" ]
 }
 
 @test "lessons: HTML report shows the lesson under a FAIL, not under an OK" {
