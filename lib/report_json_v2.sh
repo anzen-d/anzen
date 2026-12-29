@@ -206,3 +206,91 @@ generate_json_v2_report() {
     ' stage=1 "$checks" stage=2 "$controls" stage=3 <(_remedy_reviews) stage=4 "$meta" \
       stage=5 "$FINDINGS_FILE" > "$1"
 }
+
+# check_json_v2_report FILE HOSTNAME ASSET_ID — print a v2 report that came from
+# another host, with the asset ID of that host set to ASSET_ID. Fails unless
+# every line is exactly what generate_json_v2_report writes (a change there
+# needs the same change here) and the report speaks for HOSTNAME only.
+# HOSTNAME and ASSET_ID are JSON-escaped, as in the v1 report. On failure the
+# output is incomplete: drop it
+check_json_v2_report() {
+    # awk may stop at a NUL byte and call the rest fine
+    [ "$(tr -d '\000' < "$1" | wc -c)" -eq "$(wc -c < "$1")" ] || return 1
+    LC_ALL=C V2_HOST=$2 V2_ID=$3 awk '
+        function fail() { bad = 1; exit 1 }
+        function list(re) { return "\\[(" re "(, " re ")*)?\\]" }
+        # plain(V) — V with each escaped \ or " and each valid UTF-8 character as
+        # "~", which no fixed value contains. Any other
+        # backslash, control or high byte ends the check
+        function plain(v) {
+            gsub(/\\["\\]/, "~", v)
+            if (v ~ /[^ -\177]/)
+                gsub(/[\302-\337][\200-\277]|\340[\240-\277][\200-\277]|[\341-\354\356\357][\200-\277][\200-\277]|\355[\200-\237][\200-\277]|\360[\220-\277][\200-\277][\200-\277]|[\361-\363][\200-\277][\200-\277][\200-\277]|\364[\200-\217][\200-\277][\200-\277]/, "~", v)
+            if (v ~ /[^ -\177]/ || index(v, "\\")) fail()
+            return v
+        }
+        # Put ASSET_ID after KEY, where the ID of HOSTNAME stands now
+        function set_id(key,    p, rest) {
+            p = index($0, key) + length(key); rest = substr($0, p)
+            if (index(rest, own) == 1) $0 = substr($0, 1, p - 1) id substr(rest, length(own) + 1)
+            else if (key ~ /^  "asset"/ || rest ~ /^"host\//) fail()
+        }
+        # The schema wants each reference once
+        function distinct(    a, n, i, seen) {
+            match($0, /"iso_27001_control": \[[^]]*\], "nis2_ref": \[[^]]*\], "observed_at": "[^"]*"\},?$/)
+            n = split(substr($0, RSTART), a, "\"")
+            for (i = 2; i <= n; i += 2) if (a[i] in seen) fail(); else seen[a[i]] = 1
+        }
+        BEGIN {
+            own = "\"host/" ENVIRON["V2_HOST"] "\""
+            id = "\"" ENVIRON["V2_ID"] "\""
+            # Strings as plain() leaves them
+            S = "\"[^\"]*\""; N = "\"[^\"]+\""; A = "\"[a-z0-9_]+/[^\"]+\""
+            h = "[0-9a-f]"; d = "[0-9]"
+            T = "\"" d d d d "-" d d "-" d d "T" d d ":" d d ":" d d "Z\""
+            bool = "(true|false)"
+            line[1] = "\\{"
+            line[2] = "  \"schema_version\": \"2\\.0\","
+            line[3] = "  \"tool\": \\{\"name\": " N ", \"version\": " S "\\},"
+            line[4] = "  \"asset\": \\{\"asset_id\": " A ", \"hostname\": " N ", \"os\": " S ", \"kernel\": " S ", \"arch\": " S "\\},"
+            line[5] = "  \"generated_at\": " T ","
+            line[6] = "  \"findings\": \\[\\]?"
+            for (i in line) line[i] = "^" line[i] "$"
+            # In parts: one expression for all of it is slow on BusyBox awk
+            part[1] = "    \\{\"schema_version\": \"2\\.0\", \"id\": \"[a-z0-9-]+-" h h h h h h h h "\", \"check_id\": \"[a-z0-9_]+(\\.[a-z0-9_]+)+\"" \
+                ", \"module\": \"[a-z0-9_]+\", \"source\": \\{\"tool\": " N ", \"version\": " S "\\}" \
+                ", \"status\": \"(pass|fail|error|manual|not_applicable|accepted)\", \"severity\": \"(critical|high|medium|low|info)\""
+            part[2] = ", \"cvss\": (null|\\{\"version\": \"(2\\.0|3\\.0|3\\.1|4\\.0)\", \"score\": (" d "(\\." d "+)?|10(\\.0+)?), \"vector\": " N "\\})" \
+                ", \"title\": " N ", \"resource\": \\{\"asset_id\": " A ", \"type\": " N ", \"name\": " N "\\}"
+            part[3] = ", \"evidence\": " list("\\{\"type\": \"(command|file|api|network|import)\", \"source\": " N ", \"value\": " S ", \"redacted\": " bool "\\}")
+            part[4] = ", \"remediation_steps\": " list("\\{\"order\": [1-9]" d "*, \"type\": (\"manual\", \"text\": " N \
+                "|\"(bash|powershell|ansible)\", \"text\": " N ", \"command\": " N ", \"requires_review\": " bool ")\\}")
+            part[5] = ", \"cis_benchmark\": " list("\\{\"name\": " N ", \"version\": " N ", \"section\": \"" d "+(\\." d "+)*\"\\}") \
+                ", \"iso_27001_control\": " list("\"A\\.[5-8]\\.[1-9]" d "?\"") \
+                ", \"nis2_ref\": " list("\"Art\\. 21\\(2\\)\\([a-j]\\)\"") ", \"observed_at\": " T "\\},?"
+            for (i = 1; i <= 5; i++) part[i] = "^" part[i]
+        }
+        NR <= 6 {
+            if (plain($0) !~ line[NR]) fail()
+            if (NR == 4) {
+                if (index($0, ", \"hostname\": \"" ENVIRON["V2_HOST"] "\", \"os\": ") == 0) fail()
+                set_id("  \"asset\": {\"asset_id\": ")
+            }
+            if (NR == 6) { more = /\[$/; closed = !more }
+            print; next
+        }
+        closed == 1 { if ($0 != "}") fail(); closed = 2; print; next }
+        closed == 2 { fail() }
+        $0 == "  ]" { if (more || NR == 7) fail(); closed = 1; print; next }
+        {
+            if (!more) fail()
+            rest = plain($0)
+            for (i = 1; i <= 5; i++) { if (!match(rest, part[i])) fail(); rest = substr(rest, RLENGTH + 1) }
+            if (rest != "") fail()
+            more = /,$/
+            distinct()
+            set_id(", \"resource\": {\"asset_id\": ")
+            print
+        }
+        END { exit (bad || closed != 2) }' "$1"
+}
