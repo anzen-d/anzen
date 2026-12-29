@@ -1,51 +1,57 @@
-# Indicative mapping of anzen findings to NIST SP 800-53 Rev. 5 controls and
-# CIS Controls v8 safeguards. It helps answer "which control is this?" in an
-# audit; it is not a compliance assessment.
+# Indicative mapping of anzen findings to NIST SP 800-53 Rev. 5 controls, CIS
+# Controls v8 safeguards, ISO/IEC 27001:2022 Annex A controls and the points of
+# Article 21(2) of Directive (EU) 2022/2555 (NIS2). It helps answer "which
+# control is this?" in an audit; it is not a compliance assessment. See
+# docs/compliance.md for the sources and the limits.
 #
-# SECTION_REGEX<TAB>MESSAGE_REGEX<TAB>CONTROLS — POSIX extended regexes, case
-# insensitive, kept to the subset .NET also reads (Windows edition). The
-# section regex must match the whole section name; the message regex any part
-# of the message. The first matching line wins: specific lines go first.
-SSH Configuration	permitrootlogin|root login	NIST AC-6(2), IA-2; CIS 5.4
-SSH Configuration	password ?auth|permitemptypasswords	NIST IA-2, IA-5; CIS 5.2
-SSH Configuration	.	NIST AC-17, CM-6; CIS 4.1
-Users & Sudo	logging|logfile	NIST AU-2, AU-12; CIS 8.2
-Users & Sudo|Local Accounts|Accounts	guest|built-in administrator|default	NIST AC-2, CM-6; CIS 4.7
-Users & Sudo|Local Accounts|Accounts	.	NIST AC-2, AC-6; CIS 5.4
-Account Expiry|Password Policy|PAM Account Lockout	.	NIST AC-7, IA-5; CIS 5.2
-LAPS	.	NIST IA-5, AC-6; CIS 5.2, 4.7
-Credential Protection	.	NIST IA-5, SC-39; CIS 4.1
-Package Updates|Windows Update|Software Update	.	NIST SI-2; CIS 7.3, 7.4
-Exploited CVEs.*|Vulnerabilities.*	.	NIST RA-5, SI-2; CIS 7.7
-Container Images	.	NIST SI-2, CM-2; CIS 7.4
-Firewall|Windows Firewall|Application Firewall	.	NIST SC-7; CIS 4.4, 4.5
-Open Ports & Services|Listening Ports|Sharing Services|Database Exposure|Network \(Advanced\)|TCP Wrappers|Samba / SMB|SMB|Remote Desktop|Name Resolution	.	NIST CM-7, SC-7; CIS 4.8
-FileVault|BitLocker	.	NIST SC-28; CIS 3.11
-TLS Certificates|Trust Stores	.	NIST SC-8, SC-17; CIS 3.10
-Audit Daemon|Audit Policy	.	NIST AU-2, AU-12; CIS 8.2
-Time Synchronization	.	NIST AU-8; CIS 8.4
-PowerShell	logging	NIST AU-12; CIS 8.8
-PowerShell	.	NIST CM-7; CIS 4.8
-Attack Surface Reduction	.	NIST SI-3, SI-16; CIS 10.5
-Application Control	.	NIST CM-7(5); CIS 2.5, 2.7
-Microsoft Defender|XProtect|Gatekeeper|Rootkit Scanners	.	NIST SI-3; CIS 10.1, 10.2
-Secure Boot|System Integrity Protection	.	NIST SI-7; CIS 4.1
-Kernel Hardening \(sysctl\)|Kernel Modules|Kernel & System Extensions|MAC Framework.*|Systemd Hardening	.	NIST CM-6, CM-7; CIS 4.1
-User Account Control|Privilege Escalation|SUID / SGID Binaries|PATH Security|World-Writable Files|File Permissions|Launch Agents & Daemons|Cron Jobs	.	NIST AC-3, AC-6; CIS 3.3, 4.1
-Secrets & Credentials	.	NIST IA-5(7); CIS 3.3
-Docker & Containers|Container Security	.	NIST CM-6, CM-7; CIS 4.1
-Intrusion Prevention	.	NIST AC-7, SI-4; CIS 13.7
-Indicators of Compromise	.	NIST SI-4, IR-4
-Recent Logins	.	NIST AC-7, AU-6
-Compilers & Dev Tools	.	NIST CM-7; CIS 4.8
-Pentest.*	.	NIST CA-8, SC-7
-Changes Since Last Run	.	NIST CM-3
-System Information	reboot|restart	NIST SI-2; CIS 7.3
-Management & Profiles	.	NIST CM-8; CIS 1.1
-Screen Lock	.	NIST AC-11; CIS 4.3
-Proxmox VE	second factor	NIST IA-2(1); CIS 6.5
-Proxmox VE	backup job	NIST CP-9; CIS 11.2
-Proxmox VE	firewall|client address	NIST SC-7, AC-17; CIS 4.4
-Proxmox VE	api token|privileged	NIST AC-6; CIS 5.4
-Proxmox VE	repository	NIST SI-2; CIS 7.3
-Proxmox VE	.	NIST CM-6
+# SECTION_REGEX<TAB>MESSAGE_REGEX<TAB>CONTROLS<TAB>ISO_27001<TAB>NIS2 — POSIX
+# extended regexes, case insensitive, kept to the subset .NET also reads
+# (Windows edition). The section regex must match the whole section name; the
+# message regex any part of the message. The first matching line wins: specific
+# lines go first.
+# ISO_27001: control numbers of the 2022 edition, such as "A.8.9, A.8.20".
+# NIS2: points of the directive, such as "Art. 21(2)(b), Art. 21(2)(e)".
+# "-" for none.
+SSH Configuration	permitrootlogin|root login	NIST AC-6(2), IA-2; CIS 5.4	A.8.2, A.8.5	Art. 21(2)(i)
+SSH Configuration	password ?auth|permitemptypasswords	NIST IA-2, IA-5; CIS 5.2	A.5.17, A.8.5	Art. 21(2)(i)
+SSH Configuration	.	NIST AC-17, CM-6; CIS 4.1	A.8.9, A.8.20	Art. 21(2)(e)
+Users & Sudo	logging|logfile	NIST AU-2, AU-12; CIS 8.2	A.8.15	Art. 21(2)(b)
+Users & Sudo|Local Accounts|Accounts	guest|built-in administrator|default	NIST AC-2, CM-6; CIS 4.7	A.5.16, A.5.18	Art. 21(2)(i)
+Users & Sudo|Local Accounts|Accounts	.	NIST AC-2, AC-6; CIS 5.4	A.5.18, A.8.2	Art. 21(2)(i)
+Account Expiry|Password Policy|PAM Account Lockout	.	NIST AC-7, IA-5; CIS 5.2	A.5.17, A.8.5	Art. 21(2)(i)
+LAPS	.	NIST IA-5, AC-6; CIS 5.2, 4.7	A.5.17, A.8.2	Art. 21(2)(i)
+Credential Protection	.	NIST IA-5, SC-39; CIS 4.1	A.5.17, A.8.9	Art. 21(2)(e), Art. 21(2)(i)
+Package Updates|Windows Update|Software Update	.	NIST SI-2; CIS 7.3, 7.4	A.8.8	Art. 21(2)(e), Art. 21(2)(g)
+Exploited CVEs.*|Vulnerabilities.*	.	NIST RA-5, SI-2; CIS 7.7	A.8.8	Art. 21(2)(e)
+Container Images	.	NIST SI-2, CM-2; CIS 7.4	A.8.8, A.8.9	Art. 21(2)(e)
+Firewall|Windows Firewall|Application Firewall	.	NIST SC-7; CIS 4.4, 4.5	A.8.20	Art. 21(2)(e)
+Open Ports & Services|Listening Ports|Sharing Services|Database Exposure|Network \(Advanced\)|TCP Wrappers|Samba / SMB|SMB|Remote Desktop|Name Resolution	.	NIST CM-7, SC-7; CIS 4.8	A.8.20, A.8.21	Art. 21(2)(e)
+FileVault|BitLocker	.	NIST SC-28; CIS 3.11	A.8.24	Art. 21(2)(h)
+TLS Certificates|Trust Stores	.	NIST SC-8, SC-17; CIS 3.10	A.8.24	Art. 21(2)(h)
+Audit Daemon|Audit Policy	.	NIST AU-2, AU-12; CIS 8.2	A.8.15	Art. 21(2)(b)
+Time Synchronization	.	NIST AU-8; CIS 8.4	A.8.17	Art. 21(2)(b)
+PowerShell	logging	NIST AU-12; CIS 8.8	A.8.15	Art. 21(2)(b)
+PowerShell	.	NIST CM-7; CIS 4.8	A.8.9	Art. 21(2)(e)
+Attack Surface Reduction	.	NIST SI-3, SI-16; CIS 10.5	A.8.7, A.8.9	Art. 21(2)(e)
+Application Control	.	NIST CM-7(5); CIS 2.5, 2.7	A.8.7, A.8.19	Art. 21(2)(e)
+Microsoft Defender|XProtect|Gatekeeper|Rootkit Scanners	.	NIST SI-3; CIS 10.1, 10.2	A.8.7	Art. 21(2)(e)
+Secure Boot|System Integrity Protection	.	NIST SI-7; CIS 4.1	A.8.9	Art. 21(2)(e)
+Kernel Hardening \(sysctl\)|Kernel Modules|Kernel & System Extensions|MAC Framework.*|Systemd Hardening	.	NIST CM-6, CM-7; CIS 4.1	A.8.9	Art. 21(2)(e)
+User Account Control|Privilege Escalation|SUID / SGID Binaries|PATH Security|World-Writable Files|File Permissions|Launch Agents & Daemons|Cron Jobs	.	NIST AC-3, AC-6; CIS 3.3, 4.1	A.8.2, A.8.3	Art. 21(2)(i)
+Secrets & Credentials	.	NIST IA-5(7); CIS 3.3	A.5.17, A.8.3	Art. 21(2)(i)
+Docker & Containers|Container Security	.	NIST CM-6, CM-7; CIS 4.1	A.8.9	Art. 21(2)(e)
+Intrusion Prevention	.	NIST AC-7, SI-4; CIS 13.7	A.8.16, A.8.20	Art. 21(2)(b), Art. 21(2)(e)
+Indicators of Compromise	.	NIST SI-4, IR-4	A.8.7, A.8.16	Art. 21(2)(b), Art. 21(2)(e)
+Recent Logins	.	NIST AC-7, AU-6	A.8.15, A.8.16	Art. 21(2)(b)
+Compilers & Dev Tools	.	NIST CM-7; CIS 4.8	A.8.9, A.8.19	Art. 21(2)(e)
+Pentest.*	.	NIST CA-8, SC-7	A.8.8, A.8.20	Art. 21(2)(e)
+Changes Since Last Run	.	NIST CM-3	A.8.9, A.8.32	Art. 21(2)(e)
+System Information	reboot|restart	NIST SI-2; CIS 7.3	A.8.8	Art. 21(2)(e)
+Management & Profiles	.	NIST CM-8; CIS 1.1	A.8.1, A.8.9	Art. 21(2)(e)
+Screen Lock	.	NIST AC-11; CIS 4.3	A.7.7	Art. 21(2)(i)
+Proxmox VE	second factor	NIST IA-2(1); CIS 6.5	A.8.5	Art. 21(2)(j)
+Proxmox VE	backup job	NIST CP-9; CIS 11.2	A.8.13	Art. 21(2)(c)
+Proxmox VE	firewall|client address	NIST SC-7, AC-17; CIS 4.4	A.8.20	Art. 21(2)(e)
+Proxmox VE	api token|privileged	NIST AC-6; CIS 5.4	A.8.2	Art. 21(2)(i)
+Proxmox VE	repository	NIST SI-2; CIS 7.3	A.8.8, A.8.19	Art. 21(2)(e)
+Proxmox VE	.	NIST CM-6	A.8.9	Art. 21(2)(e)
