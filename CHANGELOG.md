@@ -7,7 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- `--json-v2` works with `--remote`: one checked v2 report per host, mode 600.
+- `--json-v2` works with `--remote`: one checked v2 report per Linux, macOS or
+  Windows host, mode 600.
+- `FLEET_HOST_TIMEOUT` (default 7200 seconds): a host that hangs no longer stops
+  the fleet run.
 - 26 lessons in the HTML report: Kubernetes, Proxmox VE and the docker group.
 - macOS (`--json-v2`) and Windows (`-JsonV2`) write the finding v2 report too;
   checks that could not run have the status `error`.
@@ -36,6 +39,8 @@ All notable changes to this project are documented here. The format follows
   not count as a limit, and an API path without an answer is INFO.
 
 ### Fixed
+- Fleet: two hosts with the same short name no longer overwrite each other's
+  report, and downloads have a size limit (20 MB).
 - macOS: paths and names from launchd files are quoted in the fix commands, a
   drop-in file decides `PermitRootLogin` as it does for sshd, and the second SSH
   fix no longer overwrites the first.
