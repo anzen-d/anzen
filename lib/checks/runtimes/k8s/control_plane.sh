@@ -53,14 +53,14 @@ etcd|peer_client_cert_auth|peer-client-cert-auth|is|true|--peer-client-cert-auth
 etcd|peer_auto_tls|peer-auto-tls|not|true|--peer-auto-tls is not on
 '
 
-# _k8s_flag_scan — pod commands on stdin; every pod of a component has to pass:
+# _k8s_flag_scan IS_136 — pod commands on stdin; every pod of a component has to pass:
 #   none    COMPONENT                      no pod seen
 #   hidden  COMPONENT                      a pod does not show its flags
 #   ok|bad|manual  COMPONENT  ID  TEXT  SEEN
 # The flags are read the way the programs do. Kubernetes: "_" is "-", and a list
 # given twice is joined. etcd: one dash is enough. Both: the last value wins
 _k8s_flag_scan() {
-    ANZEN_K8S_FLAGS=$_K8S_FLAGS awk -F'\t' '
+    ANZEN_K8S_FLAGS=$_K8S_FLAGS ANZEN_K8S_136=${1:-} awk -F'\t' '
         function unq(s) { gsub(/^"|"$/, "", s); return s }
         BEGIN {
             split("profiling use-service-account-credentials service-account-lookup client-cert-auth auto-tls peer-client-cert-auth peer-auto-tls", f, " ")
@@ -128,6 +128,8 @@ _k8s_flag_scan() {
             if (test == "lacks") return !listed
             # Without the flag the API server allows everything
             if (test == "authz_lacks") return v != "" && !listed
+            # Kubernetes 1.36 gave the limits of the audit log a default that is enough
+            if (test == "min" && !there) return ENVIRON["ANZEN_K8S_136"] == "yes"
             if (test == "min") return v ~ /^[0-9]+$/ && v + 0 >= want + 0
             return 0
         }
@@ -157,13 +159,37 @@ _k8s_flag_scan() {
         }' | tr '\\' '%'
 }
 
+# _k8s_is_136 — "yes" for an API server of 1.36 or later, "no" for an older one,
+# empty when the version cannot be read.
+# shortcut: one API server answers for all, read each pod's image if a cluster
+# that is half upgraded to 1.36 has to be judged right
+_k8s_is_136() {
+    kubectl get --raw /version 2>/dev/null \
+        | sed -nE 's/.*"gitVersion": *"v([0-9]+)\.([0-9]+)\..*/\1 \2/p' \
+        | awk 'NR == 1 { print ($1 > 1 || ($1 == 1 && $2 >= 36)) ? "yes" : "no" }'
+}
+
+# _k8s_flag_advice COMPONENT ID IS_136 — what stops working when this flag is set
+# without preparation
+_k8s_flag_advice() {
+    case "$1 $2" in
+        *\ kubelet_ca) echo " Give the kubelets signed certificates first (serverTLSBootstrap), or kubectl logs and exec stop working." ;;
+        etcd\ *|*\ etcd_*) echo " First take a snapshot (etcdctl snapshot save FILE) and give etcd and the API server certificates of the same authority, or the cluster stops answering." ;;
+        *\ authz_*) echo " Create the roles and bindings that people and programs need first, or they are refused." ;;
+        *\ audit_log) echo " It also needs --audit-policy-file, and both paths mounted into the pod." ;;
+        *\ audit_log_*) [ -n "$3" ] || echo " From Kubernetes 1.36 the default is enough." ;;
+        *\ bind_address) echo " Monitoring from other machines loses access." ;;
+    esac
+}
+
 _k8s_control_plane_checks() {
     _k8s_get "control plane flags" k8s.control_plane.visible pods -n kube-system \
         -l 'component in (kube-apiserver,kube-controller-manager,kube-scheduler,etcd)' \
         -o go-template="$_K8S_TPL_CONTROL" || return 0
 
     local -A seen=()
-    local result component id text value missing=""
+    local result component id text value missing="" is_136
+    is_136=$(_k8s_is_136)
     while IFS=$'\t' read -r result component id text value; do
         [ "$result" = end ] && { seen[end]=1; continue; }
         if [ "$result" = none ]; then missing+="${missing:+, }$component"; continue; fi
@@ -177,14 +203,14 @@ _k8s_control_plane_checks() {
         case "$result" in
             ok)  ok "[k8s] $component: $text" ;;
             bad) warn "[k8s] $component does not have the expected setting: $text"
-                 remedy "# On each control plane node edit /etc/kubernetes/manifests/$component.yaml. Seen: $value" ;;
+                 remedy "# One control plane node at a time: copy /etc/kubernetes/manifests/$component.yaml to another folder (the kubelet runs every file in that one), change the flag, and wait until the pod runs and kubectl get nodes answers. A wrong value stops the component: put the copy back. Set it in the kubeadm-config ConfigMap too, or an upgrade can drop it.$(_k8s_flag_advice "$component" "$id" "$is_136") Seen: $value" ;;
             *)   f_status manual
                  case "$id" in
                      authz_*) info "[k8s] $component reads its authorization modes from a file, check there: $text" ;;
                      *) info "[k8s] $component takes this setting from a file or its environment, check there: $text" ;;
                  esac ;;
         esac
-    done < <(_k8s_flag_scan <<< "$_K8S_OUT")
+    done < <(_k8s_flag_scan "$is_136" <<< "$_K8S_OUT")
     _k8s_scanned k8s.control_plane.visible "control plane flags"
 
     # Managed clusters, k3s, or an etcd outside the cluster

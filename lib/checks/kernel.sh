@@ -160,7 +160,7 @@ run_kernel_check() {
         else
             f_evidence command "aa-status --enabled" "exit status not 0"
             warn "AppArmor present but not enabled"
-            remedy "aa-enforce /etc/apparmor.d/*  # enforce all profiles"
+            remedy "# AppArmor is off in the kernel: remove apparmor=0 from the kernel command line, or add security=apparmor, update the boot loader and restart the machine. Then check with aa-status"
         fi
     fi
 
@@ -172,10 +172,10 @@ run_kernel_check() {
                         ok "SELinux: Enforcing"; mac_found=true ;;
             Permissive) f_evidence command getenforce "$se"
                         warn "SELinux: Permissive — not enforcing"
-                        remedy "setenforce 1 && sed -i 's/SELINUX=permissive/SELINUX=enforcing/' /etc/selinux/config" ;;
+                        remedy "setenforce 1 && sed -i 's/^SELINUX=permissive/SELINUX=enforcing/' /etc/selinux/config  # first read what the policy would deny: ausearch -m AVC. Undo: setenforce 0" ;;
             Disabled)   f_evidence command getenforce "$se"
                         warn "SELinux: Disabled"
-                        remedy "sed -i 's/SELINUX=disabled/SELINUX=enforcing/' /etc/selinux/config && reboot" ;;
+                        remedy "sed -i 's/^SELINUX=disabled/SELINUX=permissive/' /etc/selinux/config && fixfiles onboot && reboot  # permissive first: files made while SELinux was off have no label. Set enforcing after ausearch -m AVC shows nothing that you need" ;;
         esac
     fi
 

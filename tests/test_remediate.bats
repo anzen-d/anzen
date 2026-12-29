@@ -136,20 +136,41 @@ teardown() {
     fail "ssh tries";      remedy "sed -i '1i MaxAuthTries 4' /etc/ssh/sshd_config && sshd -t"
     fail "rpcbind";        remedy "systemctl disable --now rpcbind.socket rpcbind.service && ufw deny 111"
     fail "hosts.deny";     remedy "echo 'ALL: ALL' >> /etc/hosts.deny  # then whitelist in hosts.allow"
+    # Changes that cut somebody off, stop a program or open an editor
+    local line n=12
+    while IFS= read -r line; do
+        fail "step $n"; remedy "$line"; n=$((n + 1))
+    done <<'EOF'
+sed -i 's/^SELINUX=permissive/SELINUX=enforcing/' /etc/selinux/config && setenforce 1
+visudo  # remove the rule
+systemctl edit web.service  # add a line
+kubectl get clusterrolebinding x -o yaml > x.yaml && kubectl delete clusterrolebinding x  # review first
+kubectl patch serviceaccount default -n demo -p '{"automountServiceAccountToken": false}'
+kubectl label --dry-run=server namespace demo pod-security.kubernetes.io/enforce=baseline
+lxc config set web security.nesting false
+gpasswd -d alice docker
+ufw deny 3306
+sysctl -w net.ipv4.ip_forward=0
+sysctl -w net.ipv4.conf.all.rp_filter=1
+sysctl -w kernel.kexec_load_disabled=1
+rmmod bluetooth
+echo 'blacklist usb-storage' >> /etc/modprobe.d/anzen-blacklist.conf
+EOF
+    [ "$n" -eq 26 ]
     fail "harmless";       remedy "echo harmless-ran"
     generate_remediate_script "$REMEDIATE_OUT" >/dev/null
     bash -n "$REMEDIATE_OUT"
     # Every risky command is stubbed to leave a mark: none may be called
     run bash -c "
         mark() { echo \"RAN \$*\" >> '$BATS_TEST_TMPDIR/ran'; }
-        for c in reboot ufw iptables systemctl kill sed sshd; do eval \"\$c() { mark \$c \\\"\\\$@\\\"; }\"; export -f \$c; done
+        for c in reboot ufw iptables systemctl kill sed sshd setenforce visudo kubectl lxc gpasswd sysctl rmmod; do eval \"\$c() { mark \$c \\\"\\\$@\\\"; }\"; export -f \$c; done
         export -f mark
         bash '$REMEDIATE_OUT'"
     [ "$status" -eq 0 ]
     [ ! -e "$BATS_TEST_TMPDIR/ran" ]
     [[ "$output" == *harmless-ran* ]]
-    [[ "$output" == *"12 step(s) marked MANUAL were not run"* ]]
-    [ "$(grep -c '^# MANUAL: ' "$REMEDIATE_OUT")" -eq 12 ]
+    [[ "$output" == *"26 step(s) marked MANUAL were not run"* ]]
+    [ "$(grep -c '^# MANUAL: ' "$REMEDIATE_OUT")" -eq 26 ]
 }
 
 @test "remediate: ordinary commands are not held back as MANUAL" {
@@ -158,9 +179,36 @@ teardown() {
     fail "c"; remedy "sysctl -w net.ipv4.tcp_syncookies=1 && echo 'net.ipv4.tcp_syncookies=1' >> /etc/sysctl.d/99-anzen-hardening.conf"
     fail "d"; remedy "ls -l /proc/1/exe  # inspect, then kill 1 and reboot"
     fail "e"; remedy "apt-get upgrade -y"
+    fail "f"; remedy "kubectl get pods -A"
+    fail "g"; remedy "ls -l /etc/sudoers  # then edit it with visudo"
     generate_remediate_script "$REMEDIATE_OUT" >/dev/null
     run grep -c '^# MANUAL' "$REMEDIATE_OUT"
     [ "$output" = "0" ]
+}
+
+@test "remediate: install remedies use the package manager of the system" {
+    source "$ANZEN_DIR/lib/checks/modules.sh"
+    [ "$(PKG_MGR=apt _pkg_install a b "c")" = "apt-get install -y a && c" ]
+    [ "$(PKG_MGR=dnf _pkg_install a b "c")" = "dnf install -y b && c" ]
+    [[ "$(PKG_MGR=pacman _pkg_install a b "c")" == "# "* ]]
+    [ "$(PKG_MGR=apt _initramfs_update)" = "update-initramfs -u" ]
+    [ "$(PKG_MGR=dnf _initramfs_update)" = "dracut -f" ]
+    # packages.sh is in the Debian branch, the others run on every system
+    run grep -rnE --exclude=packages.sh 'remedy "apt-get install -y' "$ANZEN_DIR/lib/checks"
+    [ "$status" -eq 1 ]
+}
+
+@test "remediate: remedies that delete a login or cut clients are advice" {
+    local t
+    for t in 'rabbitmqctl delete_user' 'redis-cli BGSAVE' "'trust' with" 'aa-status' 'compose up -d' \
+             'unset LD_PRELOAD' 'Move the login to a credential helper' 'mail is forwarded by it'; do
+        grep -rhF -- "$t" "$ANZEN_DIR/lib/checks" | grep 'remedy "' > "$BATS_TEST_TMPDIR/r"
+        run grep -v 'remedy "#' "$BATS_TEST_TMPDIR/r"
+        [ "$status" -eq 1 ]
+    done
+    # The minlen remedy also changes a line that is not a comment
+    t=$(grep -rhoE "s/[^ ]*minlen\.\*/minlen = 12/" "$ANZEN_DIR/lib/checks/users.sh")
+    [ "$(echo 'minlen = 8' | sed "$t")" = "minlen = 12" ]
 }
 
 @test "remediate: no remedy in the checks breaks the syntax of the script" {
@@ -227,7 +275,7 @@ teardown() {
     # of the names below, which the check itself sets from fixed values
     run python3 - "$ANZEN_DIR" <<'PY'
 import glob, re, sys
-known = r'\$\{?(expected|rt|ssh_port|port|svc|_SYSCTL_CONF|key|fix|bl_cmd|upg|_qd|qlibs|rport|_u|_suite|found_dev|found_recon|d|pid)\b[^ "]*|\$\((_sshd_reload|printf )[^)]*\)'
+known = r'\$\{?(expected|unit|rt|ssh_port|port|svc|_SYSCTL_CONF|key|fix|bl_cmd|upg|_qd|qlibs|rport|_u|_suite|found_dev|found_recon|d|pid)\b[^ "]*|\$\((_sshd_reload|_initramfs_update|_pkg_install |printf )[^)]*\)'
 bad = []
 files = glob.glob(sys.argv[1] + '/lib/checks/**/*.sh', recursive=True) + glob.glob(sys.argv[1] + '/plugins/*.sh')
 for f in files:

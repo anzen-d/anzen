@@ -36,6 +36,15 @@ _modules_ondemand_check() {
     fi
 }
 
+# _initramfs_update — the command that builds the early boot image again
+_initramfs_update() {
+    case "${PKG_MGR:-apt}" in
+        apt)     echo "update-initramfs -u" ;;
+        dnf|yum) echo "dracut -f" ;;
+        *)       echo "true  # then build the early boot image again (dracut, mkinitcpio, mkinitfs)" ;;
+    esac
+}
+
 run_modules_check() {
     section "Kernel Modules"
 
@@ -105,7 +114,7 @@ run_modules_check() {
         ok "usb-storage module blacklisted"
     else
         warn "usb-storage not blacklisted (disable if USB storage not needed)"
-        remedy "echo 'blacklist usb-storage' >> /etc/modprobe.d/anzen-blacklist.conf && update-initramfs -u"
+        remedy "echo 'blacklist usb-storage' >> /etc/modprobe.d/anzen-blacklist.conf && $(_initramfs_update)"
     fi
 
     # Check network protocol modules that are rarely needed
@@ -121,7 +130,7 @@ run_modules_check() {
         warn "Uncommon network protocols not blacklisted: ${unused_proto_mods[*]}"
         local bl_cmd
         bl_cmd=$(printf 'echo "blacklist %s" >> /etc/modprobe.d/anzen-blacklist.conf; ' "${unused_proto_mods[@]}")
-        remedy "${bl_cmd}update-initramfs -u"
+        remedy "${bl_cmd}$(_initramfs_update)"
     else
         ok "Uncommon network protocol modules blacklisted"
     fi

@@ -87,7 +87,7 @@ _k8s_network_checks() {
         f_evidence api "kubectl get networkpolicies" "no policy selects all pods for $dir, or one allows everything"
         if [ "$dir" = Ingress ]; then warn "[k8s] No default deny for Ingress in namespace: $ns"
         else warn "[k8s] No default deny for Egress in namespace: $ns"; fi
-        remedy "# Add a NetworkPolicy with an empty podSelector, policyTypes [$dir] and no rules"
+        remedy "# First add policies that allow what the pods need ($([ "$dir" = Egress ] && echo "DNS on port 53, UDP and TCP, is blocked too" || echo "the ingress controller and monitoring too")), then one with an empty podSelector, policyTypes [$dir] and no rules"
     done < <(awk -F'\t' '
         $1 == "N" { all[$2] = 1; next }
         $1 == "P" {

@@ -97,7 +97,7 @@ run_users_check() {
     while IFS= read -r f; do
         f_resource file "$f"
         warn "Insecure legacy file found: $f"
-        remedy "rm -f $(_q "$f")"
+        remedy "# read $(_q "$f") first: a script can log in with it, or mail is forwarded by it. Copy it aside, then remove it"
     done < <(find /home /root -maxdepth 2 \
         \( -name ".rhosts" -o -name ".netrc" -o -name ".forward" \) 2>/dev/null)
 
@@ -124,14 +124,14 @@ run_users_check() {
         elif [ -n "$MIN_LEN" ]; then
             f_evidence file /etc/security/pwquality.conf "minlen = $MIN_LEN"
             warn "Password minimum length: $MIN_LEN — recommend ≥ 12"
-            remedy "sed -i 's/^# *minlen.*/minlen = 12/' /etc/security/pwquality.conf"
+            remedy "sed -i 's/^[#[:space:]]*minlen.*/minlen = 12/' /etc/security/pwquality.conf"
         else
             warn "pwquality.conf found but minlen not set"
             remedy "echo 'minlen = 12' >> /etc/security/pwquality.conf"
         fi
     else
         warn "pwquality not configured (/etc/security/pwquality.conf missing)"
-        remedy "apt-get install -y libpam-pwquality && echo 'minlen = 12' > /etc/security/pwquality.conf"
+        remedy "$(_pkg_install libpam-pwquality libpwquality "echo 'minlen = 12' >> /etc/security/pwquality.conf")"
     fi
 
     section "PAM Account Lockout"

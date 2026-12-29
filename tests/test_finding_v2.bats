@@ -68,7 +68,7 @@ q() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); f=d["findings
     [ "$(q '[(e["type"], e["value"], e["redacted"]) for e in f[0]["evidence"]]')" = \
         "[('api', 'ServiceAccount/ci', False), ('file', '[redacted]', True)]" ]
     [ "$(q 'f[0]["cvss"]["score"], f[0]["remediation_steps"]')" = \
-        "(9.8, [{'order': 1, 'type': 'bash', 'text': 'review first', 'command': 'kubectl delete clusterrolebinding ci-deployer', 'requires_review': True}])" ]
+        "(9.8, [{'order': 1, 'type': 'bash', 'text': 'review first (changes the cluster, which can stop pods or take access away)', 'command': 'kubectl delete clusterrolebinding ci-deployer', 'requires_review': True}])" ]
     [ "$(q 'f[0]["id"]')" = "$(cut -f4 "$FINDINGS_FILE")" ]
 }
 

@@ -109,6 +109,17 @@ _record_as() {
 # file named "x'; cmd #" must not become a command
 _q() { printf '%q' "$1"; }
 
+# _pkg_install DEB_PACKAGES RPM_PACKAGES THEN — remedy that installs packages with
+# the package manager of this system and runs THEN. Advice only where the names
+# are not known (pacman, apk, zypper)
+_pkg_install() {
+    case "${PKG_MGR:-apt}" in
+        apt)     printf 'apt-get install -y %s && %s' "$1" "$3" ;;
+        dnf|yum) printf '%s install -y %s && %s' "$PKG_MGR" "$2" "$3" ;;
+        *)       printf '# install %s with %s (the name can differ), then: %s' "$2" "$PKG_MGR" "$3" ;;
+    esac
+}
+
 # Append a remediation command to the most recent finding (amends last line)
 remedy() {
     [ -s "$FINDINGS_FILE" ] || return 0

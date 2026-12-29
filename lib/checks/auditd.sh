@@ -22,7 +22,7 @@ run_auditd_check() {
                 $rules_ok || f_status error
                 f_evidence command "auditctl -l" "$($rules_ok && echo "no rules" || echo "exit status not 0")"
                 warn "auditd running but no rules loaded"
-                remedy "# Install a ruleset: apt-get install -y auditd audispd-plugins, or cp /usr/share/doc/auditd/examples/rules/30-stig.rules /etc/audit/rules.d/"
+                remedy "# Install a ruleset: apt-get install -y auditd audispd-plugins, or cp /usr/share/doc/auditd/examples/rules/30-stig.rules /etc/audit/rules.d/, then augenrules --load"
             fi
         else
             f_evidence command "systemctl is-active auditd" "$status"
@@ -31,12 +31,14 @@ run_auditd_check() {
         fi
     else
         warn "auditd not installed"
-        remedy "apt-get install -y auditd audispd-plugins && systemctl enable --now auditd"
+        remedy "$(_pkg_install "auditd audispd-plugins" audit "systemctl enable --now auditd")"
     fi
 
     section "Time Synchronization"
 
-    local ntp_found=false
+    local ntp_found=false unit=chronyd
+    # On Debian and Ubuntu chronyd is an alias, which systemctl enable refuses
+    [ "${PKG_MGR:-apt}" != apt ] || unit=chrony
 
     if systemctl is-active systemd-timesyncd &>/dev/null; then
         local sync_info
@@ -53,7 +55,7 @@ run_auditd_check() {
             ntp_found=true
         else
             warn "chrony installed but not running"
-            remedy "systemctl enable --now chronyd"
+            remedy "systemctl enable --now $unit"
         fi
     fi
 
@@ -68,7 +70,7 @@ run_auditd_check() {
 
     if ! $ntp_found; then
         fail "No NTP service — clock drift corrupts log timestamps"
-        remedy "apt-get install -y chrony && systemctl enable --now chronyd"
+        remedy "$(_pkg_install chrony chrony "systemctl enable --now $unit")"
     fi
 
     section "TCP Wrappers"
@@ -81,7 +83,7 @@ run_auditd_check() {
             ok "/etc/hosts.deny: $deny_count rule(s)"
         else
             warn "/etc/hosts.deny exists but empty — no deny rules"
-            remedy "echo 'ALL: ALL' >> /etc/hosts.deny  # then whitelist in hosts.allow"
+            remedy "echo 'ALL: ALL' >> /etc/hosts.deny  # first allow your own network in /etc/hosts.allow, for example sshd: 192.0.2.0/255.255.255.0"
         fi
     else
         info "/etc/hosts.deny not present (acceptable if firewall is active)"
@@ -119,6 +121,6 @@ run_auditd_check() {
 
     if ! $scanner_found; then
         warn "No rootkit scanner installed"
-        remedy "apt-get install -y rkhunter && rkhunter --update && rkhunter --check --skip-keypress"
+        remedy "$(_pkg_install rkhunter rkhunter "rkhunter --update && rkhunter --check --skip-keypress")  # on RHEL and its rebuilds the package is in EPEL"
     fi
 }

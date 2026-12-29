@@ -22,7 +22,7 @@ _lxd_checks() {
             f_resource container "$cname"
             f_evidence command "lxc config get $cname security.privileged" "$priv"
             fail "[lxd] Privileged container: $cname"
-            remedy "lxc config set $(_q "$cname") security.privileged false"; }
+            remedy "lxc config set $(_q "$cname") security.privileged false  # counts from the next start of the container; test it on a copy first (lxc copy)"; }
 
         local nesting
         nesting=$(lxc config get "$cname" security.nesting 2>/dev/null)
@@ -30,7 +30,7 @@ _lxd_checks() {
             f_resource container "$cname"
             f_evidence command "lxc config get $cname security.nesting" "$nesting"
             warn "[lxd] Nesting enabled: $cname"
-            remedy "lxc config set $(_q "$cname") security.nesting false"; }
+            remedy "lxc config set $(_q "$cname") security.nesting false  # Docker or LXD inside the container needs it"; }
 
         local idmap
         idmap=$(lxc config get "$cname" raw.idmap 2>/dev/null)
@@ -68,7 +68,7 @@ _lxc_checks() {
                 [ -r "$cfg" ] || f_status error
                 f_evidence file "$cfg" "lxc.idmap not found"
                 warn "[lxc] No UID/GID mapping (unprivileged): $cname"
-                remedy "# Add lxc.idmap lines to $cfg for unprivileged containers"
+                remedy "# Make a new unprivileged container and move the data. lxc.idmap lines added to $cfg do not change who owns the files of this one, so it would not start or work"
             fi
         fi
     done

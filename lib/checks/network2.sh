@@ -72,7 +72,7 @@ run_network2_check() {
     elif [ "$ip_fwd" -eq 1 ]; then
         _net2_seen net.ipv4.ip_forward "$ip_fwd"
         warn "IPv4 forwarding enabled (net.ipv4.ip_forward=1)"
-        remedy "sysctl -w net.ipv4.ip_forward=0 && echo 'net.ipv4.ip_forward=0' >> /etc/sysctl.d/99-anzen-hardening.conf"
+        remedy "sysctl -w net.ipv4.ip_forward=0 && echo 'net.ipv4.ip_forward=0' >> /etc/sysctl.d/99-anzen-hardening.conf  # not on a router, a VPN server or a host with containers"
     else
         _net2_seen net.ipv4.ip_forward "$ip_fwd"
         ok "IPv4 forwarding disabled"
@@ -108,7 +108,7 @@ run_network2_check() {
     if [ "${rp_filter:-0}" -eq 0 ]; then
         _net2_seen net.ipv4.conf.all.rp_filter "$rp_filter"
         warn "Reverse path filtering disabled"
-        remedy "sysctl -w net.ipv4.conf.all.rp_filter=1 && echo 'net.ipv4.conf.all.rp_filter=1' >> /etc/sysctl.d/99-anzen-hardening.conf"
+        remedy "sysctl -w net.ipv4.conf.all.rp_filter=1 && echo 'net.ipv4.conf.all.rp_filter=1' >> /etc/sysctl.d/99-anzen-hardening.conf  # use 2 (loose) when traffic can come and go on different interfaces"
     else
         _net2_seen net.ipv4.conf.all.rp_filter "$rp_filter"
         ok "Reverse path filtering enabled (rp_filter=$rp_filter)"

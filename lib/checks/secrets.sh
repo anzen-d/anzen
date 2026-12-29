@@ -84,7 +84,7 @@ run_secrets_check() {
         f_resource file "$f"
         f_evidence_redacted file "$f"
         warn ".netrc file found (may contain plaintext credentials): $f"
-        remedy "rm -f $(_q "$f")  # move to ~/.ssh/config or use credential helpers"
+        remedy "# read $(_q "$f") first: curl, ftp and git log in with it. Move the login to a credential helper, copy the file aside, then remove it"
     done
 
     # Hardcoded secrets in config files
