@@ -98,6 +98,9 @@
 # (Uptime Kuma push monitor, healthchecks.io, ...)
 # HEARTBEAT_URL="https://kuma.example.com/api/push/XXXX?status=up&msg=OK"
 
+# --remote: seconds one host may take before anzen goes on with the next
+# FLEET_HOST_TIMEOUT=7200
+
 # ── Push agents (controller) ──────────────────────────────────────────────────
 # Hosts upload their own signed report to "anzen.sh --receiver" (docs/fleet.md).
 # The URL hosts use to reach it, through your TLS reverse proxy:

@@ -18,12 +18,20 @@ installation needed. Give one host or a comma-separated fleet:
   locally — regression alerts are per host, and the dashboard shows the fleet.
 - Requested reports (`--html`, `--txt`, `--json`, `--sarif`) come back to
   `--output` (one host) or `reports/anzen_<host>_<timestamp>.<ext>`.
-- `--json-v2` adds one [v2 report](finding-v2.md) per Linux host: `--output`
+- `--json-v2` adds one [v2 report](finding-v2.md) per host: `--output`
   (one host) or `reports/anzen-v2_<host>_<timestamp>.json`, mode 600. See
   [v2 reports of a fleet](#v2-reports-of-a-fleet).
 - Pass-through flags: `--check`, `--parallel`, `--strict`, `--quiet`,
   `--no-color`, `--target`, `--wan`, `--resolve-to`.
-- Exit code is the worst across hosts; 255 means a host could not be reached.
+- Exit code is the worst across hosts; 255 means a host could not be reached
+  or gave no JSON report.
+- Each host has two hours (`FLEET_HOST_TIMEOUT`, in seconds) for the copy, the
+  audit and the downloads. After that anzen stops waiting, says so and goes on
+  with the next host. The audit may still run on the slow one.
+- A report over 20 MB is not saved, with a `[WARN]` line.
+- Two hosts with the same short name get numbered files
+  (`anzen_web_<timestamp>-1.json`). Their history is still one directory, so
+  give hosts different names.
 
 Schedule a fleet next to the local audit — each keeps its own cron line:
 
@@ -33,14 +41,15 @@ sudo ./anzen.sh --config=/etc/anzen/anzen.conf --remote=root@pve,root@nas --sche
 
 macOS hosts need nothing special: anzen detects them (`uname -s`) and runs
 the [macOS edition](macos.md) there, as root when the login has passwordless
-`sudo`. Only `--check`, `--strict`, `--quiet` and `--no-color` reach a Mac.
+`sudo`. Only `--check`, `--strict`, `--quiet`,
+`--no-color` and the report formats reach a Mac.
 
 Windows hosts with the OpenSSH server work the same way: anzen sees that there
 is no `uname`, asks PowerShell, and runs the [Windows edition](windows.md) in one
 SSH session (files go in and reports come back over stdin/stdout, so it works
 with `cmd.exe` or PowerShell as the SSH shell). Log in as an administrator for
-complete results. Only `--check` (Windows module names) and `--strict` reach a
-Windows host. The controller needs `iconv` and `base64`.
+complete results. Only `--check` (Windows module names), `--strict` and the report
+formats reach a Windows host. The controller needs `iconv` and `base64`.
 
 ```bash
 ./anzen.sh --remote=root@web1,admin@pc1 --html
@@ -70,7 +79,7 @@ of asset, such as `cluster/prod`, are accepted as the host reports them.
 
 A report that is missing or refused gives a `[WARN]` line on stderr with the
 host and the reason. The v1 result, the exit code and the other hosts do not
-change. macOS and Windows hosts have no v2 report yet; anzen says so for each.
+change.
 
 ## Push agents
 

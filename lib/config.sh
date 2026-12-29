@@ -72,6 +72,9 @@ HOST_TAGS="${HOST_TAGS:-}"
 # URL fetched after every run (dead-man switch, e.g. Uptime Kuma push)
 HEARTBEAT_URL="${HEARTBEAT_URL:-}"
 
+# --remote: seconds one host may take, copy and downloads included
+FLEET_HOST_TIMEOUT="${FLEET_HOST_TIMEOUT:-7200}"
+
 # Container image freshness (images module)
 IMAGE_MAX_AGE_DAYS="${IMAGE_MAX_AGE_DAYS:-180}"
 IMAGE_CHECK_UPDATES="${IMAGE_CHECK_UPDATES:-true}"

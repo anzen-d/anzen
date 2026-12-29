@@ -43,6 +43,7 @@ cp anzen.conf.example anzen.conf
 | `NOTIFY_ON_FAIL_ONLY` | `false` | Legacy: `true` is the same as `NOTIFY_ON=fail` |
 | `NOTIFY_NTFY_TOKEN` | — | Bearer token for the ntfy topic |
 | `HEARTBEAT_URL` | — | Fetched after every run (dead-man switch) |
+| `FLEET_HOST_TIMEOUT` | `7200` | `--remote`: seconds one host may take before the next one starts; longer than any full audit you run |
 | `AGENT_PUBLIC_URL` | — | Controller: the `https://` URL hosts use to reach `--receiver`, see [Push agents](fleet.md#push-agents) |
 | `AGENT_LISTEN` | `127.0.0.1:8787` | Controller: address and port of `--receiver` (plain HTTP, for a TLS proxy) |
 | `AGENT_ADMIN_LISTEN` | `127.0.0.1:8788` | Controller: address and port of the [web controller](fleet.md#web-controller); empty turns it off |

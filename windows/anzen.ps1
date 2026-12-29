@@ -1339,6 +1339,19 @@ function Get-RemediationStep([string]$Remedy) {
     }
 }
 
+# VALUE as JSON with the spacing and escapes of lib/report_json_v2.sh. ConvertTo-Json
+# differs between PowerShell versions, and a fleet run on Linux checks each line
+function ConvertTo-V2Json($Value) {
+    if ($null -eq $Value) { return 'null' }
+    if ($Value -is [bool]) { return "$Value".ToLowerInvariant() }
+    if ($Value -is [int]) { return "$Value" }
+    if ($Value -is [Collections.IDictionary]) {
+        return '{' + (@(foreach ($k in $Value.Keys) { "`"$k`": $(ConvertTo-V2Json $Value[$k])" }) -join ', ') + '}'
+    }
+    if ($Value -is [array]) { return '[' + (@(foreach ($v in $Value) { ConvertTo-V2Json $v }) -join ', ') + ']' }
+    return '"' + (ConvertTo-JsonString ("$Value" -replace '[\x00-\x1f]', '')) + '"'
+}
+
 # Findings in the v2 format, like lib/report_json_v2.sh (docs/finding-v2.md,
 # schema/report-v2.schema.json). One finding per line
 function Write-JsonV2Report([string]$Path) {
@@ -1371,12 +1384,12 @@ function Write-JsonV2Report([string]$Path) {
             cis_benchmark = @()
             iso_27001_control = [string[]]$iso; nis2_ref = [string[]]$nis; observed_at = $now
         }
-        '    ' + (ConvertTo-Json $o -Depth 6 -Compress)
+        '    ' + (ConvertTo-V2Json $o)
     }
     $asset = [ordered]@{ asset_id = "host/$hostName"; hostname = $hostName; os = "$($os.Name)"; kernel = "$($os.Version)"; arch = "$env:PROCESSOR_ARCHITECTURE" }
     $tool = [ordered]@{ name = 'anzen'; version = $AnzenVersion }
-    Save-Text $Path ("{`n  `"schema_version`": `"2.0`",`n  `"tool`": $(ConvertTo-Json $tool -Compress),`n  `"asset`": $(ConvertTo-Json $asset -Compress),`n" +
-        "  `"generated_at`": `"$now`",`n  `"findings`": [`n" + (@($lines) -join ",`n") + "`n  ]`n}`n")
+    Save-Text $Path ("{`n  `"schema_version`": `"2.0`",`n  `"tool`": $(ConvertTo-V2Json $tool),`n  `"asset`": $(ConvertTo-V2Json $asset),`n" +
+        "  `"generated_at`": `"$now`",`n  `"findings`": [" + $(if ($lines) { "`n" + (@($lines) -join ",`n") + "`n  " }) + "]`n}`n")
 }
 
 # Plain-text report, same layout as lib/report_txt.sh

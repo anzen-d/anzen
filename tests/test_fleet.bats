@@ -95,6 +95,7 @@ SH
     # probe, and for the audit checks the files sent on stdin and returns a
     # Windows report as "json<TAB>base64" plus the exit code
     cp "$ANZEN_DIR/docs/demo/history/desktop-win11/20261027T040000Z.json" "$T/win.json"
+    sed 's/win1"/desktop-win11"/g' "$ANZEN_DIR/tests/fixtures/windows-v2.json" > "$T/win.v2.json"
     cat > "$T/sshwin" <<SH
 #!/bin/bash
 while [ "\$1" = "-o" ]; do shift 2; done
@@ -108,17 +109,24 @@ ps=\$(printf '%s' "\${*##* }" | base64 -d | iconv -f UTF-16LE -t UTF-8)
 printf '%s\n' "\$ps" >> "$T/ps.log"
 case \$ps in *OSVersion.Platform*) printf 'Win32NT\r\n'; exit 0 ;; esac
 cat > "$T/stdin"
-printf 'json\t%s\r\nrc\t1\r\n' "\$(base64 < "$T/win.json" | tr -d '\n')"
+printf 'json\t%s\r\n' "\$(base64 < "$T/win.json" | tr -d '\n')"
+printf 'v2.json\t%s\r\nrc\t1\r\n' "\$(base64 < "$T/win.v2.json" | tr -d '\n')"
 SH
     chmod +x "$T/sshwin"
     printf 'containers-security-0123abcd  2099-01-01  test\n' > "$T/acc"
     printf 'ACCEPT_FILE=%s/acc\n' "$T" >> "$T/c.conf"
     ANZEN_SSH="$T/sshwin" run "$ANZEN_DIR/anzen.sh" --config="$T/c.conf" --history="$T/hist" \
-        --remote=admin@win1 --check=defender --strict --quiet --no-color --json-v2
+        --remote=admin@win1 --check=defender --strict --quiet --no-color --json-v2 --output="$T/v2.json"
     [ "$status" -eq 1 ]
-    [[ $output == *"[WARN] admin@win1: no v2 report, windows/anzen.ps1 does not write one"* ]]
+    cmp "$T/v2.json" "$T/win.v2.json"
+    : > "$T/win.v2.json"
+    ANZEN_SSH="$T/sshwin" run "$ANZEN_DIR/anzen.sh" --config="$T/c.conf" --remote=win1 --check=defender --quiet --json-v2 --output="$T/none.json"
+    [[ $output == *"[WARN] win1: no v2.json report came back"* ]]
+    [ ! -e "$T/none.json" ]
+    grep -q '"v2.json" { $a += "-JsonV2" }' "$T/ps.log"
+    grep -q '\$f = "json,v2.json" -split' "$T/ps.log"
     ls "$T"/hist/desktop-win11/*.json
-    cut -f1 "$T/stdin" | sort | tr '\n' ' ' | grep -qx 'lib/data/controls.tsv lib/data/distrusted-certs.tsv lib/data/ioc.tsv windows/anzen.accept windows/anzen.ps1 '
+    cut -f1 "$T/stdin" | sort | tr '\n' ' ' | grep -qx 'lib/data/checks.tsv lib/data/controls.tsv lib/data/distrusted-certs.tsv lib/data/ioc.tsv windows/anzen.accept windows/anzen.ps1 '
     grep "^windows/anzen.accept	" "$T/stdin" | cut -f2 | base64 -d | grep -q containers-security-0123abcd
     grep -q '"-Check"; $a += "defender"' "$T/ps.log"
     grep -q 'if ("1" -eq "1") { $a += "-Strict" }' "$T/ps.log"
@@ -219,10 +227,10 @@ PY
     echo 'head -c 21000000 /dev/zero | tr "\0" " " >> "$1"' > "$T/big.sh"
     fleet_v2 --remote=gone,liar,cut,big,good
     [ "$status" -ne 255 ]
-    [[ $output == *"[WARN] gone: no v2 report came back"* ]]
+    [[ $output == *"[WARN] gone: no v2.json report came back"* ]]
     [[ $output == *"[WARN] liar: v2 report not saved, it is not a valid anzen report of this host"* ]]
     [[ $output == *"[WARN] cut: v2 report not saved"* ]]
-    [[ $output == *"[WARN] big: v2 report not saved, it is larger than 20 MB"* ]]
+    [[ $output == *"[WARN] big: v2.json report not saved, it is larger than 20 MB"* ]]
     [[ $output != *"[WARN] good:"* ]]
     [ "$(v2_files)" -eq 1 ]
     [ "$(ls "$T"/hist/{gone,liar,cut,big,good}/*.json | wc -l)" -eq 5 ]
@@ -237,14 +245,69 @@ PY
     [ -z "$(find "$T" -name '*escape*')" ]
 }
 
-@test "fleet --json-v2: a macOS host is named as not supported, its v1 result stays" {
+@test "fleet --json-v2: a macOS host returns a v2 report too" {
     v2_setup
     sed -i "s|^name=.*|[ \$host = mac1 ] \&\& exec env -i PATH=\"$ANZEN_DIR/tests/macos/stubs:\$PATH\" HOME=\"$T\" bash -c \"\$*\"\n&|" "$T/sshv2"
-    run "$T/anzen/anzen.sh" --config="$T/c.conf" --history="$T/hist" --quiet --no-color --json-v2 --remote=mac1
+    run "$T/anzen/anzen.sh" --config="$T/c.conf" --history="$T/hist" --quiet --no-color --json-v2 --remote=mac1 --output="$T/v2.json"
     [ "$status" -ne 255 ]
-    [[ $output == *"[WARN] mac1: no v2 report, macos/anzen-macos.sh does not write one (v1 report only)"* ]]
+    [[ $output != *"[WARN] mac1:"* ]]
+    grep -q '"os": "macOS ' "$T/v2.json"
+    valid_v2 "$T/v2.json"
     [ "$(ls "$T"/hist/*/*.json | wc -l)" -eq 1 ]
-    [ "$(v2_files)" -eq 0 ]
+}
+
+@test "fleet: two hosts with one short hostname keep both v1 reports" {
+    v2_setup
+    echo web.example.com > "$T/a1.name"; echo web.example.net > "$T/b1.name"
+    run "$T/anzen/anzen.sh" --config="$T/c.conf" --check=kernel --quiet --no-color --json --html --remote=a1,b1
+    grep -q '"hostname": "web.example.com"' "$T"/anzen/reports/anzen_web_????????_??????.json
+    grep -q '"hostname": "web.example.net"' "$T"/anzen/reports/anzen_web_*-1.json
+    ls "$T"/anzen/reports/anzen_web_*-1.html
+}
+
+@test "fleet: a host that hangs is stopped, the next one still runs" {
+    v2_setup
+    cat > "$T/sshhang" <<SH
+#!/bin/bash
+[[ "\$*" == *" hang "*"/anzen.sh "* ]] && exec sleep 300
+if [[ "\$*" == *" hang mktemp"* ]]; then "$T/sshv2" "\$@" | tee "$T/tmpdir"; exit; fi
+exec "$T/sshv2" "\$@"
+SH
+    chmod +x "$T/sshhang"
+    echo FLEET_HOST_TIMEOUT=25 >> "$T/c.conf"
+    ANZEN_SSH="$T/sshhang" run "$T/anzen/anzen.sh" --config="$T/c.conf" --history="$T/hist" --check=kernel --quiet --no-color --remote=hang,good
+    [ "$status" -eq 255 ]
+    [[ $output == *"[WARN] hang: stopped after 25 seconds (FLEET_HOST_TIMEOUT)"* ]]
+    [ ! -d "$T/hist/hang" ]
+    ls "$T"/hist/good/*.json
+    [ -s "$T/tmpdir" ] && [ ! -e "$(cat "$T/tmpdir")" ]
+}
+
+@test "fleet: a v1 report over the limit or cut short is not saved" {
+    v2_setup
+    echo 'head -c 21000000 /dev/zero >> "$(dirname "$1")/out.html"' > "$T/bightml.sh"
+    echo 'head -c 21000000 /dev/zero >> "$(dirname "$1")/out.json"' > "$T/bigjson.sh"
+    cat > "$T/sshcut" <<SH
+#!/bin/bash
+[[ "\$*" == *" cut cat "*"/out.json" ]] && { "$T/sshv2" "\$@" | head -c 500; exit 255; }
+exec "$T/sshv2" "\$@"
+SH
+    chmod +x "$T/sshcut"
+    ANZEN_SSH="$T/sshcut" run "$T/anzen/anzen.sh" --config="$T/c.conf" --history="$T/hist" --check=kernel --quiet --no-color --html --remote=bightml,bigjson,cut,good
+    [ "$status" -eq 255 ]
+    [[ $output == *"[WARN] bightml: html report not saved, it is larger than 20 MB"* ]]
+    [[ $output == *"ERROR: bigjson: no JSON report produced"* ]]
+    [[ $output == *"ERROR: cut: no JSON report produced"* ]]
+    ls "$T"/hist/bightml/*.json "$T"/hist/good/*.json "$T"/anzen/reports/anzen_good_*.html
+    [ ! -d "$T/hist/bigjson" ] && [ ! -d "$T/hist/cut" ]
+    [ "$(ls "$T"/anzen/reports/*.html | wc -l)" -eq 1 ]
+}
+
+@test "check_json_v2_report: takes the report of the Windows edition" {
+    # The same file is compared with the Windows writer in windows/tests
+    source "$ANZEN_DIR/lib/report_json_v2.sh"
+    valid_v2 "$ANZEN_DIR/tests/fixtures/windows-v2.json"
+    check_json_v2_report "$ANZEN_DIR/tests/fixtures/windows-v2.json" win1 host/win1 | cmp - "$ANZEN_DIR/tests/fixtures/windows-v2.json"
 }
 
 @test "check_json_v2_report: takes what the writer writes, refuses anything else" {
@@ -275,7 +338,9 @@ PY
     ! grep -q '"asset_id": "host/web1"' "$out" || false
     # The report of another host
     ! check_json_v2_report "$good" web2 host/web2 > /dev/null || false
+    local long; long=$(printf 'a%.0s' {1..300})   # cut in the check, must not hide the "!"
     while IFS= read -r e; do
+        e=${e/\$LONG/$long!}
         sed "$e" "$good" > "$T/bad.json"
         ! cmp -s "$good" "$T/bad.json" || { echo "no change: $e"; return 1; }
         ! check_json_v2_report "$T/bad.json" web1 host/web1 > /dev/null || { echo "accepted: $e"; return 1; }
@@ -300,8 +365,9 @@ $a x
 7s/"status": "fail"/"status": "\\\\ail"/
 7s/"iso_27001_control": \[[^]]*\]/"iso_27001_control": ["A.5.1", "A.5.1"]/
 7s/, "requires_review": [a-z]*//
+7s/"id": "[a-z-]*/&$LONG/
 EDITS
-    [ "$n" -eq 19 ]
+    [ "$n" -eq 20 ]
     # Control and NUL bytes, invalid UTF-8
     local l k='"title": "'; l=$(sed -n 7p "$good")
     for e in '\001' '\000' '\377' '\300\200' '\355\240\200'; do

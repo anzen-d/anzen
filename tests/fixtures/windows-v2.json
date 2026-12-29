@@ -1,0 +1,11 @@
+{
+  "schema_version": "2.0",
+  "tool": {"name": "anzen", "version": "9.9.9"},
+  "asset": {"asset_id": "host/win1", "hostname": "win1", "os": "Windows \"11\" \\ Pro", "kernel": "10.0.26100", "arch": "AMD64"},
+  "generated_at": "2026-01-02T03:04:05Z",
+  "findings": [
+    {"schema_version": "2.0", "id": "smb-0cbd6cdd", "check_id": "smb.shares.write_access", "module": "smb", "source": {"tool": "anzen", "version": "9.9.9"}, "status": "fail", "severity": "high", "cvss": null, "title": "Share that everyone can write to", "resource": {"asset_id": "host/win1", "type": "share", "name": "Bücher 東京 \"x\" \\ <&'"}, "evidence": [{"type": "command", "source": "Get-SmbShareAccess", "value": "Everyone Allow  ", "redacted": false}, {"type": "command", "source": "Password", "value": "[redacted]", "redacted": true}], "remediation_steps": [{"order": 1, "type": "powershell", "text": "Run this command", "command": "Revoke-SmbShareAccess -Name 'a' -Force", "requires_review": true}], "cis_benchmark": [], "iso_27001_control": ["A.8.20", "A.8.21"], "nis2_ref": ["Art. 21(2)(e)"], "observed_at": "2026-01-02T03:04:05Z"},
+    {"schema_version": "2.0", "id": "smb-012419f0", "check_id": "smb.server.smb1", "module": "smb", "source": {"tool": "anzen", "version": "9.9.9"}, "status": "pass", "severity": "high", "cvss": null, "title": "SMBv1 is enabled", "resource": {"asset_id": "host/win1", "type": "host", "name": "win1"}, "evidence": [{"type": "command", "source": "anzen.ps1 -Check smb", "value": "SMBv1 server disabled", "redacted": false}], "remediation_steps": [], "cis_benchmark": [], "iso_27001_control": ["A.8.20", "A.8.21"], "nis2_ref": ["Art. 21(2)(e)"], "observed_at": "2026-01-02T03:04:05Z"},
+    {"schema_version": "2.0", "id": "other-b150bfbc", "check_id": "other.other", "module": "smb", "source": {"tool": "anzen", "version": "9.9.9"}, "status": "error", "severity": "medium", "cvss": null, "title": "No line in checks.tsv", "resource": {"asset_id": "host/win1", "type": "host", "name": "win1"}, "evidence": [{"type": "command", "source": "anzen.ps1 -Check smb", "value": "No line in checks.tsv", "redacted": false}], "remediation_steps": [{"order": 1, "type": "manual", "text": "Ask the owner"}], "cis_benchmark": [], "iso_27001_control": [], "nis2_ref": [], "observed_at": "2026-01-02T03:04:05Z"}
+  ]
+}
