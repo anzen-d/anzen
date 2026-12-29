@@ -15,13 +15,13 @@ setup_file() {
 # (LEVEL SECTION MESSAGE). Each $value in a message or section becomes "1".
 _messages() {
     local f
-    for f in "$ANZEN_DIR"/lib/checks/*.sh "$ANZEN_DIR"/lib/checks/runtimes/*.sh "$ANZEN_DIR"/plugins/*.sh; do
+    for f in "$ANZEN_DIR"/lib/checks/*.sh "$ANZEN_DIR"/lib/checks/runtimes/*.sh "$ANZEN_DIR"/lib/checks/runtimes/k8s/*.sh "$ANZEN_DIR"/plugins/*.sh; do
         case "$f" in */runtimes/*) printf '@section\tContainer Security\n' ;; *) echo @file ;; esac
         cat "$f"
     done | awk '
         BEGIN {
             # Messages of the helpers below, written out there with real values
-            split("1: 1|1: 1 (expected 1)|1 — 1|1 — 1 (expected 1 or stricter)|1 present|Missing 1|1 on 1:1 1|1 on 1:1 1 (local only)|[k8s] Could not check 1: kubectl get 1 failed", t, "|")
+            split("1: 1|1: 1 (expected 1)|1 — 1|1 — 1 (expected 1 or stricter)|1 present|Missing 1|1 on 1:1 1|1 on 1:1 1 (local only)|[k8s] Could not check 1: kubectl get 1 failed|[k8s] Could not evaluate 1: awk failed|[k8s] 1|[k8s] 1: 1|[k8s] 1 does not have the expected setting: 1", t, "|")
             for (i in t) template[t[i]] = 1
         }
         # The text of a double-quoted string that starts at the front of s
@@ -67,6 +67,12 @@ _messages() {
         /^ *_check_perm \//      { split($0, q, " "); emit("OK", q[2] " — 600 root:root"); emit("FAIL", q[2] " — 666 root:root (expected 600 or stricter)"); next }
         /^ *_chk "/              { split($0, q, "\""); emit("OK", q[2] " present"); emit("WARN", "Missing " q[2]); next }
         /_k8s_get "/             { q[1] = $0; sub(/.*_k8s_get /, "", q[1]); emit("WARN", "[k8s] Could not check " text(q[1]) ": kubectl get x failed") }
+        /_k8s_scanned [a-z]/     { split($0, q, "\""); emit("WARN", "[k8s] Could not evaluate " (q[2] ? q[2] : "pods") ": awk failed") }
+        /_k8s_(pass|none) [a-z]/ { q[1] = $0; sub(/^[^"]*/, "", q[1]); emit("OK", "[k8s] " text(q[1])) }
+        # The flag table of the control plane
+        /^(kube-[a-z-]+|etcd)\|/ { split($0, q, "|"); emit("OK", "[k8s] " q[1] ": " q[6]); emit("WARN", "[k8s] " q[1] " does not have the expected setting: " q[6]); next }
+        # INFO lines with a check: they are in the report with f_status
+        /^ *info "\[k8s\] [^$]/  { q[1] = $0; sub(/^ *info /, "", q[1]); emit("INFO", text(q[1])) }
         /="answers without auth/ { emit("FAIL", "etcd on 1:2379 answers without authentication"); emit("WARN", "etcd on 1:2379 answers without authentication (local only)") }
         /="accepts the default/  { emit("FAIL", "RabbitMQ on 1:15672 accepts the default guest login"); emit("WARN", "RabbitMQ on 1:15672 accepts the default guest login (local only)") }
         {

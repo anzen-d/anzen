@@ -29,7 +29,7 @@ setup() {
     OPENSHIFT="" APISERVER='kube-apiserver-a ["kube-apiserver","--encryption-provider-config=/etc/enc.yaml"] '
 }
 
-teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
+teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "$FINDINGS_FILE.meta"; }
 
 curl() { printf '%s' "$ANON"; }
 
@@ -77,6 +77,13 @@ kubectl() {
 }
 
 _run() { : > "$FINDINGS_FILE"; _k8s_checks >/dev/null; }
+# _first_checks_only — leave out the checks in k8s/*.sh: a full run is slow
+_first_checks_only() {
+    local p
+    for p in rbac pod network control_plane; do eval "_k8s_${p}_checks() { :; }"; done
+}
+# _part PART — run only one of them
+_part() { : > "$FINDINGS_FILE"; "_k8s_$1_checks" >/dev/null; }
 _has() { grep -qF -- "$1" "$FINDINGS_FILE"; }
 
 @test "k8s: a clean cluster gives OK and one line about the control plane" {
@@ -121,6 +128,7 @@ _has() { grep -qF -- "$1" "$FINDINGS_FILE"; }
 }
 
 @test "k8s: anonymous access is judged by a request without credentials" {
+    _first_checks_only
     ANON=200; _run
     grep -q $'^WARN\t.*responds to unauthenticated requests' "$FINDINGS_FILE"
     ANON=401; _run
@@ -132,6 +140,7 @@ _has() { grep -qF -- "$1" "$FINDINGS_FILE"; }
 }
 
 @test "k8s: etcd encryption is OK only when every API server has the flag" {
+    _first_checks_only
     APISERVER='a ["kube-apiserver","--anonymous-auth=false"] '; _run
     _has "etcd encryption at rest not confirmed"
     APISERVER=""; _run
@@ -145,7 +154,18 @@ _has() { grep -qF -- "$1" "$FINDINGS_FILE"; }
     _has "etcd encryption provider configured"
 }
 
+@test "k8s: etcd encryption that nothing shows is for a person to check" {
+    _first_checks_only
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/finding.sh"
+    _etcd() { : > "$FINDINGS_FILE.meta"; _run; grep k8s.etcd "$FINDINGS_FILE.meta" | cut -f2-4; }
+    APISERVER=""; [ "$(_etcd)" = $'k8s.etcd.encryption_at_rest\tmanual\tcluster/prod' ]
+    APISERVER='a ["kube-apiserver"] '; [ "$(_etcd)" = $'k8s.etcd.encryption_at_rest\tfail\tcluster/prod' ]
+    DENY=pods; _run; grep -q $'k8s.pods.privileged\terror\tcluster/prod' "$FINDINGS_FILE.meta"
+}
+
 @test "k8s: OpenShift encryption type identity means not encrypted" {
+    _first_checks_only
     APISERVER="" OPENSHIFT=identity; _run
     _has "etcd encryption at rest not confirmed"
     OPENSHIFT=aescbc; _run
@@ -153,6 +173,7 @@ _has() { grep -qF -- "$1" "$FINDINGS_FILE"; }
 }
 
 @test "k8s: an unset token automount field counts as enabled" {
+    _first_checks_only
     SA=$'demo\t\nsafe\tfalse\nopen\ttrue\nkube-system\t'
     _run
     _has "Default SA token automount enabled in namespace: demo "
@@ -161,12 +182,13 @@ _has() { grep -qF -- "$1" "$FINDINGS_FILE"; }
 }
 
 @test "k8s: findings keep their messages, levels and IDs" {
+    _first_checks_only
     BINDINGS=$'cluster-admin\tGroup/system:masters \nci-deployer\tServiceAccount/ci '
     PRIV=$'demo/bad\ttrue ' HOSTNET=demo/bad HOSTPID=demo/bad ENVS=$'demo/bad\ts1 \ndemo/good\t '
     NETPOL="" LABELS=$'demo\t{}' ANON=200 SA=$'demo\t' APISERVER=""
     _run
     # IDs are what anzen.accept and the history refer to: they must not change
-    diff <(grep -v '^OK\|Flags not checked' "$FINDINGS_FILE" | cut -f1,3,4) - <<'EOF'
+    diff <(grep -v '^OK' "$FINDINGS_FILE" | cut -f1,3,4) - <<'EOF'
 WARN	[k8s] API server responds to unauthenticated requests	container-security-dd759656
 WARN	[k8s] cluster-admin binding: ci-deployer (ServiceAccount/ci )	container-security-dde2fe45
 FAIL	[k8s] Privileged pod: demo/bad  [CIS 5.2.1]	container-security-63a1386d
@@ -183,7 +205,8 @@ EOF
 _lines() { grep -E "^(WARN|FAIL|INFO)" "$FINDINGS_FILE" | cut -f1,3 | grep -E -- "$1"; }
 
 @test "k8s rbac: roles and bindings with too many rights" {
-    BAD=true; _run
+    _K8S_CLUSTER=prod
+    BAD=true; _part rbac
     diff <(_lines 'Role' | sort) - <<'EOF'
 FAIL	[k8s] ClusterRole/system:evil allows everything (wildcard groups, resources and verbs)
 FAIL	[k8s] ClusterRoleBinding/cluster-admin gives cluster-admin to User eve
@@ -207,9 +230,10 @@ EOF
 }
 
 @test "k8s rbac: no OK when one of the four lists could not be read" {
+    _K8S_CLUSTER=prod
     local r
     for r in clusterroles roles clusterrolebindings rolebindings; do
-        DENY=$r; _run
+        DENY=$r; _part rbac
         _has "Could not check rights in $r"
         run grep -E $'^OK\t.*(role|rights|cluster-admin bindings have)' "$FINDINGS_FILE"
         [ "$status" -eq 1 ]
@@ -217,7 +241,8 @@ EOF
 }
 
 @test "k8s pods: findings are per workload and per namespace" {
-    BAD=true; _run
+    _K8S_CLUSTER=prod
+    BAD=true; _part pod
     diff <(_lines 'demo/(Deploy|Pod)|in namespace demo|kube-system work') - <<'EOF'
 FAIL	[k8s] demo/Pod/ipc-1 uses hostIPC
 WARN	[k8s] demo/Deployment/web adds capabilities: NET_RAW
@@ -239,12 +264,13 @@ EOF
 }
 
 @test "k8s pods: container settings win over pod settings, static pods lose the node name" {
+    _K8S_CLUSTER=prod
     # P NS NAME OWNER HASH NET PID IPC MEMORY NONROOT USER SECCOMP
     # C IMAGE PRIVILEGED ESCALATION NONROOT USER SECCOMP CAPS MEMORY
     local d='"x@sha256:0"'
     PODS=$'P\ta\tp1\t"DaemonSet"/"agent"\t\t\t\t\t1Gi\ttrue\t1000\tRuntimeDefault\nC\t'$d$'\t\tfalse\t\t0\tUnconfined\t\t'
     PODS+=$'\nP\tkube-system\tproxy-node-1\t"Node"/"node-1"\t\ttrue\t\t\t\t\t\t\nC\t'$d$'\t\t\t\t\t\t\t\nV\t"/run/containerd/containerd.sock"'
-    _run
+    _part pod
     diff <(_lines 'in namespace|kube-system work') - <<'EOF'
 WARN	[k8s] Containers may run as root in namespace a (1 workloads)
 WARN	[k8s] No seccomp profile in namespace a (1 workloads)
@@ -254,7 +280,7 @@ EOF
 
 @test "k8s pods: host paths that hold the runtime socket or system data" {
     local p
-    _path() { PODS=$'P\ta\tp\t\t\t\t\t\t\t\t\t\nV\t"'"$1"'"'; : > "$FINDINGS_FILE"; _k8s_pod_checks >/dev/null; }
+    _path() { PODS=$'P\ta\tp\t\t\t\t\t\t\t\t\t\nV\t"'"$1"'"'; _part pod; }
     _K8S_CLUSTER=prod
     for p in / /run /var/run/ //run/./ /run/k3s/containerd /var/run/docker.sock /srv/crio.sock; do
         _path "$p"; _has "a/Pod/p can reach the container runtime socket"
@@ -268,7 +294,8 @@ EOF
 }
 
 @test "k8s network: exposed services, ingress without TLS, default deny" {
-    BAD=true; _run
+    _K8S_CLUSTER=prod
+    BAD=true; _part network
     diff <(_lines 'Service |Ingress |default deny') - <<'EOF'
 INFO	[k8s] Service demo/lb is a LoadBalancer for listed sources only: 192.0.2.0/24
 WARN	[k8s] Service reachable from outside the cluster: demo/np (NodePort)
@@ -280,7 +307,8 @@ EOF
 }
 
 @test "k8s control plane: kubeadm flags" {
-    BAD=true; _run
+    _K8S_CLUSTER=prod
+    BAD=true; _part control_plane
     diff <(_lines 'expected setting|Flags not') - <<'EOF'
 WARN	[k8s] kube-apiserver does not have the expected setting: --kubelet-certificate-authority is set
 WARN	[k8s] kube-apiserver does not have the expected setting: --profiling=false
@@ -296,14 +324,15 @@ EOF
 }
 
 @test "k8s control plane: every API server has to pass, a mode file is not judged" {
+    _K8S_CLUSTER=prod
     CONTROL=$'P\t"kube-apiserver"\n"--authorization-mode=Node,RBAC"\nP\t"kube-apiserver"\n"--authorization-mode=RBAC,AlwaysAllow"'
-    _run
+    _part control_plane
     _has "expected setting: --authorization-mode without AlwaysAllow"
     _has "expected setting: --authorization-mode with Node"
     _has "[k8s] kube-apiserver: --authorization-mode with RBAC"
-    CONTROL=$'P\t"kube-apiserver"\n"kube-apiserver"'; _run
+    CONTROL=$'P\t"kube-apiserver"\n"kube-apiserver"'; _part control_plane
     _has "expected setting: --authorization-mode without AlwaysAllow"
-    CONTROL=$'P\t"kube-apiserver"\n"--authorization-config=/etc/authz.yaml"'; _run
+    CONTROL=$'P\t"kube-apiserver"\n"--authorization-config=/etc/authz.yaml"'; _part control_plane
     grep -q $'^INFO\t.*from a file, check there: --authorization-mode with RBAC' "$FINDINGS_FILE"
 }
 

@@ -73,7 +73,8 @@ _k8s_anon_status() {
     return 0
 }
 
-# _k8s_etcd_encrypted — succeeds only when encryption at rest is seen to be on
+# _k8s_etcd_encrypted — succeeds only when encryption at rest is seen to be on;
+# 2 when nothing shows it (managed cluster, k3s, no rights)
 _k8s_etcd_encrypted() {
     local type pods
     # OpenShift: "identity" and an empty type both mean not encrypted
@@ -83,7 +84,8 @@ _k8s_etcd_encrypted() {
     # kubeadm: one line per API server pod, and every one needs the flag
     pods=$(kubectl get pods -n kube-system -l component=kube-apiserver \
         -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[*].command}{" "}{.spec.containers[*].args}{"\n"}{end}' \
-        2>/dev/null) || return 1
+        2>/dev/null) || return 2
+    [ -n "$pods" ] || [ -n "$type" ] || return 2
     [ -n "$pods" ] || return 1
     ! grep -qvE -- '--encryption-provider-config[="]' <<< "$pods"
 }
@@ -269,10 +271,13 @@ _k8s_checks() {
 
     # ── etcd encryption ───────────────────────────────────────────────────────
     # Not seen (managed cluster, no rights) also reads as "not confirmed"
-    if _k8s_etcd_encrypted; then
+    local etcd=0
+    _k8s_etcd_encrypted || etcd=$?
+    if [ "$etcd" -eq 0 ]; then
         _k8s_pass k8s.etcd.encryption_at_rest "etcd encryption provider configured"
     else
         _k8s_f k8s.etcd.encryption_at_rest k8s.cluster "$_K8S_CLUSTER"
+        [ "$etcd" -ne 2 ] || f_status manual
         warn "[k8s] etcd encryption at rest not confirmed  [CIS 1.2.31]"
         remedy "# Configure --encryption-provider-config in kube-apiserver"
     fi

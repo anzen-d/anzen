@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 The Anzen contributors
 # runtimes/k8s/control_plane.sh — flags of the control plane pods (kubeadm)
+# shellcheck disable=SC2034  # "seen" is read by _k8s_none and _k8s_scanned in k8s.sh
 
 _K8S_TPL_CONTROL='{{range .items}}{{with index .metadata.labels "component"}}P{{"\t"}}{{printf "%q" .}}{{end}}{{"\n"}}{{range .spec.containers}}{{range .command}}{{printf "%q" .}}{{"\n"}}{{end}}{{range .args}}{{printf "%q" .}}{{"\n"}}{{end}}{{end}}{{end}}'
 
@@ -107,7 +108,6 @@ _k8s_control_plane_checks() {
         -l 'component in (kube-apiserver,kube-controller-manager,kube-scheduler,etcd)' \
         -o go-template="$_K8S_TPL_CONTROL" || return 0
 
-    # shellcheck disable=SC2034  # read by _k8s_none and _k8s_scanned
     local -A seen=()
     local result component id text value missing=""
     while IFS=$'\t' read -r result component id text value; do

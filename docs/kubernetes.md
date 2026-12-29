@@ -154,6 +154,7 @@ benchmark. Every pod of a component must pass.
 
 Managed clusters and k3s do not show these pods. That is an INFO line with the
 status `not_applicable` in the v2 report, never an OK: use the benchmark of the
-provider or run kube-bench on the node. Settings in a configuration file
+provider or run kube-bench on the node. Encryption at rest is a WARN there, with
+the status `manual`. Settings in a configuration file
 (etcd `--config-file`, scheduler `--config`) or in environment variables are not
 read, and count as missing.

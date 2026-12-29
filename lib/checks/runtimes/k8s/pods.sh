@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 The Anzen contributors
 # runtimes/k8s/pods.sh — settings of the running pods, per workload
+# shellcheck disable=SC2034  # "seen" is read by _k8s_none and _k8s_scanned in k8s.sh
 
 # One line per container; the same for all three lists of a pod
 _K8S_TPL_CONTAINER='{{"\t"}}{{printf "%q" .image}}{{"\t"}}{{with .securityContext}}{{.privileged}}{{"\t"}}{{.allowPrivilegeEscalation}}{{"\t"}}{{.runAsNonRoot}}{{"\t"}}{{.runAsUser}}{{"\t"}}{{with .seccompProfile}}{{.type}}{{end}}{{"\t"}}{{with .capabilities}}{{range .add}}{{printf "%q" .}} {{end}}{{end}}{{else}}{{"\t\t\t\t\t"}}{{end}}{{"\t"}}{{with .resources}}{{with .limits}}{{.memory}}{{end}}{{end}}{{"\n"}}'
@@ -89,7 +90,6 @@ _k8s_pod_checks() {
     _k8s_get "the security settings of pods" k8s.pods.read pods --all-namespaces \
         -o go-template="$_K8S_TPL_PODS" || return 0
 
-    # shellcheck disable=SC2034  # read by _k8s_none and _k8s_scanned
     local -A seen=() system=() grouped=() count=()
     local kind ns workload values text
     while IFS=$'\t' read -r kind ns workload values; do

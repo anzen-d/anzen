@@ -241,7 +241,80 @@ Changes Since Last Run	in a temp dir	drift.suid.temp_dir	high	New SUID program i
 Changes Since Last Run	suid/sgid	drift.suid.new	medium	New SUID or SGID program	-
 Changes Since Last Run	listening port	drift.ports.new	low	New listening port	-
 # ── Kubernetes, LXD and LXC (before the general container lines) ─────────────
-Container Security	^\[k8s\].*(anonymous access to the api|api server (requires|responds))	k8s.api.anonymous_access	high	Kubernetes API answers without a login	CIS Kubernetes Benchmark|2.0|1.2.1
+Container Security	^\[k8s\] could not (check rights in|evaluate roles)	k8s.rbac.read	medium	Roles and bindings could not be read	-
+Container Security	^\[k8s\] (.* allows everything|no other role allows everything)	k8s.rbac.full	high	Role that allows everything	CIS Kubernetes Benchmark|2.0|5.1.3
+Container Security	^\[k8s\] (.* uses a wildcard|no role with wildcards)	k8s.rbac.wildcard	medium	Role with a wildcard for resources or verbs	CIS Kubernetes Benchmark|2.0|5.1.3
+Container Security	^\[k8s\] (.* can read all secrets|no role reads all secrets)	k8s.rbac.secrets	high	Role that reads all secrets	CIS Kubernetes Benchmark|2.0|5.1.2
+Container Security	^\[k8s\] .* can raise rights	k8s.rbac.escalate	high	Role that can raise rights (escalate, bind, impersonate)	CIS Kubernetes Benchmark|2.0|5.1.8
+Container Security	^\[k8s\] .* can start pods	k8s.rbac.pods	high	Role that can start pods	CIS Kubernetes Benchmark|2.0|5.1.4
+Container Security	^\[k8s\] .* can run commands in pods	k8s.rbac.exec	high	Role that can run commands in pods	-
+Container Security	^\[k8s\] (built-in .* has a right that is not|built-in roles have no added)	k8s.rbac.changed	high	Built-in role with added rights	-
+Container Security	^\[k8s\] (built-in .* is given to|built-in system roles are bound)	k8s.rbac.borrowed	high	Built-in system role given to somebody else	-
+Container Security	^\[k8s\] (.* gives cluster-admin to|the built-in cluster-admin bindings)	k8s.rbac.admin_subject	high	Subject added to a built-in cluster-admin binding	CIS Kubernetes Benchmark|2.0|5.1.1
+Container Security	^\[k8s\] (.* to requests without a login|no rights for requests without)	k8s.rbac.anonymous	high	Rights for requests without a login	-
+Container Security	^\[k8s\] (.* to every login|no rights for every login)	k8s.rbac.authenticated	medium	Rights for every login	-
+Container Security	^\[k8s\] (.* to every service account|no rights for all service accounts)	k8s.rbac.all_sa	medium	Rights for all service accounts	-
+Container Security	^\[k8s\] (.* to a default service account|default service accounts have no rights)	k8s.rbac.default_sa	medium	Default service account with rights	CIS Kubernetes Benchmark|2.0|5.1.5
+Container Security	^\[k8s\] could not (check the security settings|evaluate pods)	k8s.pods.read	medium	Pod settings could not be read	-
+Container Security	^\[k8s\] (.* uses hostipc|no workloads using hostipc)	k8s.pods.host_ipc	high	Workload shares the IPC namespace of the host	CIS Kubernetes Benchmark|2.0|5.2.4
+Container Security	^\[k8s\] .* can reach the container runtime socket	k8s.pods.runtime_socket	high	Workload can reach the container runtime socket	CIS Kubernetes Benchmark|2.0|5.2.11
+Container Security	^\[k8s\] (.* mounts sensitive host paths|no sensitive host paths)	k8s.pods.host_path_sensitive	high	Workload mounts sensitive host paths	CIS Kubernetes Benchmark|2.0|5.2.11
+Container Security	^\[k8s\] (.* mounts host paths|no other host paths)	k8s.pods.host_path	medium	Workload mounts host paths	CIS Kubernetes Benchmark|2.0|5.2.11
+Container Security	^\[k8s\] (.* adds dangerous capabilities|no dangerous capabilities)	k8s.pods.capability_dangerous	high	Workload adds capabilities that allow control of the node	CIS Kubernetes Benchmark|2.0|5.2.9
+Container Security	^\[k8s\] (.* adds capabilities|no other capabilities)	k8s.pods.capability	low	Workload adds capabilities	CIS Kubernetes Benchmark|2.0|5.2.9
+Container Security	^\[k8s\] allowprivilegeescalation is	k8s.pods.privilege_escalation	medium	Processes in a container can gain rights	CIS Kubernetes Benchmark|2.0|5.2.6
+Container Security	^\[k8s\] (containers may run as root|no containers that may run as root)	k8s.pods.root	medium	Containers may run as root	CIS Kubernetes Benchmark|2.0|5.2.7
+Container Security	^\[k8s\] (no seccomp profile|all workloads have a seccomp)	k8s.pods.seccomp	medium	Workloads without a seccomp profile	CIS Kubernetes Benchmark|2.0|5.6.2
+Container Security	^\[k8s\] (no memory limit|all workloads have a memory limit)	k8s.pods.memory_limit	low	Workloads without a memory limit	-
+Container Security	^\[k8s\] (images without a fixed version|all images name a version)	k8s.pods.image_latest	low	Images without a fixed version	-
+Container Security	^\[k8s\] images with a tag but no digest	k8s.pods.image_digest	low	Images without a digest	-
+Container Security	^\[k8s\] kube-system workloads with access	k8s.pods.kube_system	high	kube-system workloads with access to the host	-
+Container Security	^\[k8s\] (could not check services|service |no nodeport or loadbalancer)	k8s.network.exposed_service	medium	Service reachable from outside the cluster	-
+Container Security	^\[k8s\] (could not check ingresses|ingress without tls|all ingresses have tls)	k8s.network.ingress_tls	medium	Ingress without TLS	-
+Container Security	^\[k8s\] could not (check|evaluate) default-deny	k8s.network.default_deny	medium	Default-deny policies could not be read	CIS Kubernetes Benchmark|2.0|5.3.2
+Container Security	^\[k8s\] (no default deny for ingress|.* deny incoming traffic by default)	k8s.network.default_deny_ingress	medium	Namespace without default deny for incoming traffic	CIS Kubernetes Benchmark|2.0|5.3.2
+Container Security	^\[k8s\] (no default deny for egress|.* deny outgoing traffic by default)	k8s.network.default_deny_egress	low	Namespace without default deny for outgoing traffic	CIS Kubernetes Benchmark|2.0|5.3.2
+Container Security	^\[k8s\] (flags not checked|could not (check|evaluate) control plane flags)	k8s.control_plane.visible	medium	Control plane flags could not be checked	-
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* no --token-auth-file	k8s.kube_apiserver.token_auth_file	high	Static token file for the API server	CIS Kubernetes Benchmark|2.0|1.2.2
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --kubelet-client-certificate is set	k8s.kube_apiserver.kubelet_client_cert	high	API server has no client certificate for kubelets	CIS Kubernetes Benchmark|2.0|1.2.4
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --kubelet-client-key is set	k8s.kube_apiserver.kubelet_client_key	high	API server has no client key for kubelets	CIS Kubernetes Benchmark|2.0|1.2.4
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --kubelet-certificate-authority is set	k8s.kube_apiserver.kubelet_ca	medium	API server does not check kubelet certificates	CIS Kubernetes Benchmark|2.0|1.2.5
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --authorization-mode without AlwaysAllow	k8s.kube_apiserver.authz_always_allow	critical	API server allows every request	CIS Kubernetes Benchmark|2.0|1.2.6
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --authorization-mode with Node	k8s.kube_apiserver.authz_node	medium	Node authorization is off	CIS Kubernetes Benchmark|2.0|1.2.7
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --authorization-mode with RBAC	k8s.kube_apiserver.authz_rbac	high	RBAC is off	CIS Kubernetes Benchmark|2.0|1.2.8
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --enable-admission-plugins without AlwaysAdmit	k8s.kube_apiserver.admission_always_admit	medium	Admission plugin AlwaysAdmit is on	CIS Kubernetes Benchmark|2.0|1.2.10
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --enable-admission-plugins with NodeRestriction	k8s.kube_apiserver.admission_node_restriction	medium	Admission plugin NodeRestriction is off	CIS Kubernetes Benchmark|2.0|1.2.14
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --disable-admission-plugins without ServiceAccount	k8s.kube_apiserver.admission_service_account	medium	Admission plugin ServiceAccount is off	CIS Kubernetes Benchmark|2.0|1.2.12
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --disable-admission-plugins without NamespaceLifecycle	k8s.kube_apiserver.admission_namespace_lifecycle	low	Admission plugin NamespaceLifecycle is off	CIS Kubernetes Benchmark|2.0|1.2.13
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --profiling=false	k8s.kube_apiserver.profiling	low	API server profiling is on	CIS Kubernetes Benchmark|2.0|1.2.15
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --audit-log-path is set	k8s.kube_apiserver.audit_log	medium	API server writes no audit log	CIS Kubernetes Benchmark|2.0|1.2.16
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --audit-log-maxage of at least 30 days	k8s.kube_apiserver.audit_log_age	low	API server audit logs kept under 30 days	CIS Kubernetes Benchmark|2.0|1.2.17
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --audit-log-maxbackup of at least 10 files	k8s.kube_apiserver.audit_log_backups	low	Fewer than 10 old API server audit logs	CIS Kubernetes Benchmark|2.0|1.2.18
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --audit-log-maxsize of at least 100 MB	k8s.kube_apiserver.audit_log_size	low	API server audit log files under 100 MB	CIS Kubernetes Benchmark|2.0|1.2.19
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --service-account-lookup is not off	k8s.kube_apiserver.service_account_lookup	medium	Deleted service account tokens stay valid	CIS Kubernetes Benchmark|2.0|1.2.21
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --service-account-key-file is set	k8s.kube_apiserver.service_account_key	medium	No key file for service account tokens	CIS Kubernetes Benchmark|2.0|1.2.22
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --etcd-certfile is set	k8s.kube_apiserver.etcd_client_cert	high	API server has no client certificate for etcd	CIS Kubernetes Benchmark|2.0|1.2.23
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --etcd-keyfile is set	k8s.kube_apiserver.etcd_client_key	high	API server has no client key for etcd	CIS Kubernetes Benchmark|2.0|1.2.23
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --etcd-cafile is set	k8s.kube_apiserver.etcd_ca	medium	API server does not check the etcd certificate	CIS Kubernetes Benchmark|2.0|1.2.26
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --tls-cert-file is set	k8s.kube_apiserver.tls_cert	medium	API server has no configured TLS certificate	CIS Kubernetes Benchmark|2.0|1.2.24
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --tls-private-key-file is set	k8s.kube_apiserver.tls_key	medium	API server has no configured TLS key	CIS Kubernetes Benchmark|2.0|1.2.24
+Container Security	^\[k8s\] kube-apiserver(:| does| reads).* --client-ca-file is set	k8s.kube_apiserver.client_ca	medium	No CA for client certificates	CIS Kubernetes Benchmark|2.0|1.2.25
+Container Security	^\[k8s\] kube-controller-manager(:| does| reads).* --profiling=false	k8s.kube_controller_manager.profiling	low	Controller manager profiling is on	CIS Kubernetes Benchmark|2.0|1.3.2
+Container Security	^\[k8s\] kube-controller-manager(:| does| reads).* --use-service-account-credentials=true	k8s.kube_controller_manager.service_account_credentials	medium	Controllers share one account	CIS Kubernetes Benchmark|2.0|1.3.3
+Container Security	^\[k8s\] kube-controller-manager(:| does| reads).* --service-account-private-key-file is set	k8s.kube_controller_manager.service_account_key	medium	No key file to sign service account tokens	CIS Kubernetes Benchmark|2.0|1.3.4
+Container Security	^\[k8s\] kube-controller-manager(:| does| reads).* --root-ca-file is set	k8s.kube_controller_manager.root_ca	low	No root CA for service accounts	CIS Kubernetes Benchmark|2.0|1.3.5
+Container Security	^\[k8s\] kube-controller-manager(:| does| reads).* --bind-address=127\.0\.0\.1	k8s.kube_controller_manager.bind_address	medium	Controller manager listens beyond localhost	CIS Kubernetes Benchmark|2.0|1.3.7
+Container Security	^\[k8s\] kube-scheduler(:| does| reads).* --profiling=false	k8s.kube_scheduler.profiling	low	Scheduler profiling is on	CIS Kubernetes Benchmark|2.0|1.4.1
+Container Security	^\[k8s\] kube-scheduler(:| does| reads).* --bind-address=127\.0\.0\.1	k8s.kube_scheduler.bind_address	medium	Scheduler listens beyond localhost	CIS Kubernetes Benchmark|2.0|1.4.2
+Container Security	^\[k8s\] etcd(:| does| reads).* --cert-file is set	k8s.etcd.cert	high	etcd has no TLS certificate for clients	CIS Kubernetes Benchmark|2.0|2.1
+Container Security	^\[k8s\] etcd(:| does| reads).* --key-file is set	k8s.etcd.key	high	etcd has no TLS key for clients	CIS Kubernetes Benchmark|2.0|2.1
+Container Security	^\[k8s\] etcd(:| does| reads).* --client-cert-auth=true	k8s.etcd.client_cert_auth	critical	etcd accepts clients without a certificate	CIS Kubernetes Benchmark|2.0|2.2
+Container Security	^\[k8s\] etcd(:| does| reads).* --auto-tls is not on	k8s.etcd.auto_tls	medium	etcd uses self-signed certificates for clients	CIS Kubernetes Benchmark|2.0|2.3
+Container Security	^\[k8s\] etcd(:| does| reads).* --peer-cert-file is set	k8s.etcd.peer_cert	high	etcd has no TLS certificate between members	CIS Kubernetes Benchmark|2.0|2.4
+Container Security	^\[k8s\] etcd(:| does| reads).* --peer-key-file is set	k8s.etcd.peer_key	high	etcd has no TLS key between members	CIS Kubernetes Benchmark|2.0|2.4
+Container Security	^\[k8s\] etcd(:| does| reads).* --peer-client-cert-auth=true	k8s.etcd.peer_client_cert_auth	high	etcd accepts members without a certificate	CIS Kubernetes Benchmark|2.0|2.5
+Container Security	^\[k8s\] etcd(:| does| reads).* --peer-auto-tls is not on	k8s.etcd.peer_auto_tls	medium	etcd uses self-signed certificates between members	CIS Kubernetes Benchmark|2.0|2.6
+Container Security	^\[k8s\].*(anonymous access to the api|api server (requires|responds|accepts))	k8s.api.anonymous_access	high	Kubernetes API answers without a login	CIS Kubernetes Benchmark|2.0|1.2.1
 Container Security	^\[k8s\].*cluster-admin binding	k8s.rbac.cluster_admin_binding	high	Unexpected cluster-admin binding	CIS Kubernetes Benchmark|2.0|5.1.1
 Container Security	^\[k8s\].*privileged pod	k8s.pods.privileged	high	Pod with a privileged container	CIS Kubernetes Benchmark|2.0|5.2.2
 Container Security	^\[k8s\].*(uses|using) hostnetwork	k8s.pods.host_network	medium	Pod uses the network of the host	CIS Kubernetes Benchmark|2.0|5.2.5

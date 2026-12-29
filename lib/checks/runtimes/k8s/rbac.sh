@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 The Anzen contributors
 # runtimes/k8s/rbac.sh — roles that give too much, and who is bound to them
+# shellcheck disable=SC2034  # "seen" is read by _k8s_none and _k8s_scanned in k8s.sh
 
 # Names of roles, bindings and subjects may hold a newline or a tab, so they
 # leave the templates as quoted strings (printf %q) and never as raw text
@@ -161,7 +162,6 @@ _k8s_rbac_checks() {
         fi
     done
 
-    # shellcheck disable=SC2034  # read by _k8s_none and _k8s_scanned
     local -A seen=()
     while IFS=$'\t' read -r kind role name what who; do
         seen[$kind]=1

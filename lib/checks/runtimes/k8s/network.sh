@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 The Anzen contributors
 # runtimes/k8s/network.sh — what is reachable from outside, and default deny
+# shellcheck disable=SC2034  # "seen" is read by _k8s_none and _k8s_scanned in k8s.sh
 
 _K8S_TPL_SERVICES='{{range .items}}{{.spec.type}}{{"\t"}}{{.metadata.namespace}}/{{.metadata.name}}{{"\t"}}{{range .spec.ports}}{{.port}}{{with .nodePort}}:{{.}}{{end}} {{end}}{{"\t"}}{{range .spec.loadBalancerSourceRanges}}{{.}} {{end}}{{"\n"}}{{end}}'
 _K8S_TPL_INGRESSES='{{range .items}}{{.metadata.namespace}}/{{.metadata.name}}{{"\t"}}{{if .spec.tls}}tls{{end}}{{"\n"}}{{end}}'
@@ -12,7 +13,6 @@ _K8S_TPL_INGRESSES='{{range .items}}{{.metadata.namespace}}/{{.metadata.name}}{{
 _K8S_TPL_POLICIES='{{range .items}}{{if not (or .spec.podSelector.matchLabels .spec.podSelector.matchExpressions)}}{{.metadata.namespace}}{{"\t"}}{{range .spec.policyTypes}}{{.}} {{end}}{{"\t"}}{{range .spec.ingress}}{{if not (or .from .ports)}}x{{end}}{{end}}{{"\t"}}{{range .spec.egress}}{{if not (or .to .ports)}}x{{end}}{{end}}{{"\n"}}{{end}}{{end}}'
 
 _k8s_network_checks() {
-    # shellcheck disable=SC2034  # read by _k8s_none and _k8s_scanned
     local -A seen=([end]=1)
     local type name ports ranges tls
 
@@ -61,7 +61,8 @@ _k8s_network_checks() {
         seen["default_deny_${dir,,}"]=1
         _k8s_f "k8s.network.default_deny_${dir,,}" k8s.namespace "$ns"
         f_evidence api "kubectl get networkpolicies" "no policy selects all pods for $dir, or one allows everything"
-        warn "[k8s] No default deny for $dir in namespace: $ns"
+        if [ "$dir" = Ingress ]; then warn "[k8s] No default deny for Ingress in namespace: $ns"
+        else warn "[k8s] No default deny for Egress in namespace: $ns"; fi
         remedy "# Add a NetworkPolicy with an empty podSelector, policyTypes [$dir] and no rules"
     done < <(awk -F'\t' '
         $1 == "N" { all[$2] = 1; next }
