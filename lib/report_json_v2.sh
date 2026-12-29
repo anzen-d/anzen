@@ -31,7 +31,7 @@ generate_json_v2_report() {
     [ -f "$meta" ] || meta=/dev/null
 
     # LC_ALL=C: awk works on bytes, so u8() can find invalid UTF-8
-    LC_ALL=C V2_HOST=$(_hostname) V2_OS=${OS_PRETTY:-} V2_KERNEL=$(uname -r) V2_ARCH=$(uname -m) \
+    LC_ALL=C V2_HOST=$(_hostname) V2_OS=${OS_PRETTY:-} V2_SYSTEM="${OS_ID:-} ${OS_VERSION:-}" V2_KERNEL=$(uname -r) V2_ARCH=$(uname -m) \
     V2_VERSION=${ANZEN_VERSION:-} V2_NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ) awk -F'\t' '
         # u8(V) — V with control bytes removed and every byte that is not part
         # of a valid UTF-8 sequence replaced by U+FFFD
@@ -81,8 +81,11 @@ generate_json_v2_report() {
             }
             return "[" out "]"
         }
+        # Section numbers of the Ubuntu benchmark hold for that release only;
+        # the Docker and Kubernetes benchmarks do not depend on the host system
         function cis(v,    a) {
             if (split(v, a, "|") != 3 || a[1] == "" || a[2] == "" || a[3] !~ /^[0-9]+(\.[0-9]+)*$/) return "[]"
+            if (a[1] == "CIS Ubuntu Linux 24.04 LTS Benchmark" && ENVIRON["V2_SYSTEM"] != "ubuntu 24.04") return "[]"
             return "[{\"name\": " str(a[1]) ", \"version\": " str(a[2]) ", \"section\": " str(a[3]) "}]"
         }
         function cvss(v,    a) {

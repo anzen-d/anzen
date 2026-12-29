@@ -104,6 +104,39 @@ q() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); f=d["findings
     [ "$(q 'f[0]["evidence"][0]["value"], f[3]["title"]')" = "('Root login is on', 'x')" ]
 }
 
+@test "Ubuntu 24.04 benchmark sections only on that system, Docker and Kubernetes ones on all" {
+    need_python
+    printf '%s\n' $'S\tubuntu\ta.u\tlow\tT\tCIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.20' \
+        $'S\tdocker\ta.d\tlow\tT\tCIS Docker Benchmark|1.6.0|2.1' \
+        $'S\tkube\ta.k\tlow\tT\tCIS Kubernetes Benchmark|2.0|5.1.1' > "$ANZEN_CHECKS_FILE"
+    section S; warn ubuntu; warn docker; warn kube
+    local os
+    for os in "ubuntu 24.04" "ubuntu 22.04" "debian 13" "linuxmint 24.04"; do
+        OS_ID=${os% *} OS_VERSION=${os#* }
+        report
+        local want="['5.1.20', '2.1', '5.1.1']"
+        [ "$os" = "ubuntu 24.04" ] || want="['2.1', '5.1.1']"
+        [ "$(q '[c["section"] for x in f for c in x["cis_benchmark"]]')" = "$want" ]
+    done
+}
+
+@test "the shipped checks.tsv and controls.tsv give a valid report" {
+    need_python
+    unset ANZEN_CHECKS_FILE ANZEN_CONTROLS_FILE
+    OS_ID=ubuntu OS_VERSION=24.04
+    section "SSH Configuration"
+    fail "PermitRootLogin is yes"
+    # Every shipped check ID by name: severity, title and benchmark of each line
+    local id
+    while IFS= read -r id; do f_check "$id"; warn "by name"; done \
+        < <(grep -v '^#' "$ANZEN_DIR/lib/data/checks.tsv" | cut -f3 | sort -u)
+    report
+    [ "$(q 'f[0]["check_id"], f[0]["severity"], f[0]["cis_benchmark"][0]["section"]')" = "('ssh.daemon.root_login', 'high', '5.1.20')" ]
+    [ "$(q 'f[0]["iso_27001_control"], f[0]["nis2_ref"]')" = "(['A.8.2', 'A.8.5'], ['Art. 21(2)(i)'])" ]
+    # A title that is still the message means the line was not found
+    [ "$(q 'len(f) > 100, [x["check_id"] for x in f if x["title"] == "by name"]')" = "(True, [])" ]
+}
+
 @test "works without checks.tsv and controls.tsv, and with no findings" {
     need_python
     ANZEN_CHECKS_FILE="$WORK/none" ANZEN_CONTROLS_FILE="$WORK/none"
