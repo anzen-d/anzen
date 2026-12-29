@@ -129,6 +129,8 @@ ok()   { echo -e "${GREEN}[ OK ]${NC} $1"; _record "OK"   "$1"; }
 # Accepted findings are recorded as INFO (no score penalty, kept in reports)
 _accepted_info() {
     [ "${QUIET:-false}" = "true" ] || echo -e "${CYAN}[ACPT]${NC} ${_SHOWN:-$1} $_ACCEPT_NOTE"
+    # Without own evidence the v2 report uses the message, which has the note
+    [ -z "${_F_EVIDENCE:-}" ] || f_evidence file anzen.accept "$_ACCEPT_NOTE"
     _record_as "INFO" "$1" "${_SHOWN:-$1} $_ACCEPT_NOTE" accepted
 }
 

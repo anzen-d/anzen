@@ -171,6 +171,17 @@ q() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); f=d["findings
     [ "$(q 'f[0]["id"]')" = "$(_finding_id General "known risk")" ]
 }
 
+@test "accepted finding: the reason and date reach v2, with and without own evidence" {
+    need_python
+    ACCEPTED_UNTIL[$(_finding_id General "known risk")]=2999-01-01
+    ACCEPTED_REASON[$(_finding_id General "known risk")]="ticket 1"
+    f_evidence file /etc/x "a=b"; fail "known risk"
+    fail "known risk"
+    report
+    [ "$(q '[[e["value"] for e in x["evidence"]] for x in f]')" = \
+        "[['a=b', '[accepted until 2999-01-01: ticket 1]'], ['known risk [accepted until 2999-01-01: ticket 1]']]" ]
+}
+
 @test "two findings with one ID keep their own details" {
     need_python
     f_resource file /a; warn "Disk at 81%"

@@ -24,6 +24,7 @@ run_backup_age_check() {
         path=${entry%:*}
         max=${entry##*:}
         if [ "$path" = "$entry" ] || ! [[ "$max" =~ ^[0-9]+$ ]]; then
+            f_status error
             warn "BACKUP_AGE_PATHS entry '$entry' is not PATH:MAX_DAYS"
             continue
         fi

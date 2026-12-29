@@ -74,6 +74,7 @@ run_proxmox_check() {
     local users
     users=$(_pve_get /access/users --full 1)
     if [ "$(echo "$users" | _pve_tsv 'print "ok"')" != ok ]; then
+        f_status error
         warn "Cannot read the Proxmox VE API with pvesh — run anzen as root"
         return
     fi

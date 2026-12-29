@@ -9,13 +9,15 @@ setup() {
     NO_COLOR=true QUIET=true
     export ANZEN_DIR FINDINGS_FILE NO_COLOR QUIET
     # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/finding.sh"
+    # shellcheck disable=SC1091
     source "$ANZEN_DIR/lib/output.sh"
     # shellcheck disable=SC1091
     source "$ANZEN_DIR/lib/utils.sh"
     T="$BATS_TEST_TMPDIR"
 }
 
-teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
+teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "${FINDINGS_FILE}.meta"; }
 
 @test "every plugin defines run_<name>_check and is quiet without settings" {
     for f in "$ANZEN_DIR"/plugins/*.sh; do
@@ -44,6 +46,7 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
     grep -q "^FAIL	Backup Age	Backup location missing: $T/missing" "$FINDINGS_FILE"
     grep -q "^FAIL	Backup Age	No backup files in $T/empty" "$FINDINGS_FILE"
     grep -q "^WARN	Backup Age	.*'nonsense' is not PATH:MAX_DAYS" "$FINDINGS_FILE"
+    cut -f3 "$FINDINGS_FILE.meta" | grep -qx error   # could not check, not a problem found
 }
 
 @test "backup_age: the finding ID does not change as the backup ages" {
@@ -121,6 +124,7 @@ _npm_host() {
     source "$ANZEN_DIR/plugins/nginx_proxy_manager.sh"
     NPM_DATA_DIR="$T/nope" run_nginx_proxy_manager_check > /dev/null
     grep -q "^WARN	.*No proxy hosts under $T/nope" "$FINDINGS_FILE"
+    cut -f3 "$FINDINGS_FILE.meta" | grep -qx error   # could not check, not a problem found
 }
 
 
@@ -235,6 +239,7 @@ _pve_file() { mkdir -p "$T/pve"; printf '%s' "$2" > "$T/pve/$(printf '%s' "$1" |
     rm "$T/pve/_access_users.json"
     run_proxmox_check > /dev/null
     grep -q "^WARN	.*Cannot read the Proxmox VE API" "$FINDINGS_FILE"
+    cut -f3 "$FINDINGS_FILE.meta" | grep -qx error   # could not check, not a problem found
 }
 
 @test "proxmox: only DENY_FROM all or POLICY deny limits the web interface" {

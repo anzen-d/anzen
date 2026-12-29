@@ -35,6 +35,7 @@ All notable changes to this project are documented here. The format follows
 - Checks that could not run (packages, debsecan, nmap, `ss`, `ip`, sudo, Samba,
   containers, unreachable targets) no longer read as OK.
 - An inactive UFW was reported as active.
+- v2 report: an accepted finding always shows its reason and end date.
 - The hardcoded-secret check skipped every file without the `file` command.
 - Kubernetes: a check whose `kubectl` call fails (RBAC, timeout) is now a WARN
   "Could not check ...". Before, every check read the empty answer as OK, so

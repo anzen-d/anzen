@@ -35,6 +35,7 @@ run_nginx_proxy_manager_check() {
         return
     fi
     if ! _priv test -d "$dir/nginx/proxy_host"; then
+        f_status error
         warn "No proxy hosts under $dir/nginx/proxy_host — is NPM_DATA_DIR the directory mounted at /data?"
         return
     fi
