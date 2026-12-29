@@ -1,6 +1,6 @@
 # Finding v2
 
-A second JSON output (`--json-v2`, Linux edition) with one object per finding
+A second JSON output (`--json-v2`; `-JsonV2` in the Windows edition) with one object per finding
 in the format of [`schema/finding-v2.schema.json`](../schema/finding-v2.schema.json).
 The v1 JSON report, the findings TSV and the finding IDs do not change:
 `anzen.accept`, the history, the dashboard and the push agents rely on them.

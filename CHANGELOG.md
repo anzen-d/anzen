@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Windows edition: `-JsonV2` writes the finding v2 report; checks that could not
+  run have the status `error`.
 - `--json-v2`: a JSON report with severity, evidence, remediation steps and
   indicative ISO 27001:2022 / NIS2 references per finding (Linux edition). The
   v1 report and the finding IDs do not change. Format: `docs/finding-v2.md`.

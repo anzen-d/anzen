@@ -120,6 +120,9 @@ _messages() {
     local dead
     dead=$(FINDINGS_FILE=$MSGS _findings_map "$BATS_TEST_TMPDIR/numbered" 6 | awk -F'\t' '
         NR == FNR { hit[$1] = 1; next }
+        # The other editions have their own messages and tests
+        /^# ── / { other = /(Windows|macOS) edition/ }
+        other { next }
         !/^[[:space:]]*(#|$)/ && !(FNR in hit) { print "line " FNR ": " $1 " / " $2 }' - "$MAP")
     echo "lines that match no message, or only after an earlier line: $dead"
     [ -z "$dead" ]
