@@ -93,7 +93,7 @@ run_images_check() {
             f_resource image "$ref"
             f_evidence command "$rt image inspect" "running $running, tag points to $cur_id"
             warn "Containers run an older image than the pulled $ref [$names]"
-            remedy "$rt compose up -d  # in the project directory; or recreate: $names"
+            remedy "# in the project directory: $rt compose up -d; or recreate: $names"
             stale=$((stale + 1))
         fi
 

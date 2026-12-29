@@ -43,7 +43,7 @@ _oci_daemon_checks() {
                 f_resource service docker
                 f_evidence file "$dj" "userns-remap is not set"
                 warn "Docker: userns-remap not configured  [CIS 2.8]"
-                remedy "# Add to $dj: \"userns-remap\": \"default\""
+                remedy "# Best on a new Docker installation: existing images and containers are hidden after it, and files in bind mounts belong to other user IDs. Add to $dj: \"userns-remap\": \"default\""
             fi
             if grep -q '"live-restore".*true' "$dj" 2>/dev/null; then
                 f_resource service docker
@@ -276,7 +276,7 @@ _oci_container_checks() {
                 esac
                 f_evidence command "$rt inspect $cname" "NetworkSettings.Ports: ${pubs% }, on host port(s) ${hports:-unknown}"
                 warn "[$rt] $cname publishes ${pubs% } on all interfaces — Docker's rules bypass $fw"
-                remedy "# Bind to 127.0.0.1 (\"127.0.0.1:PORT:PORT\") if only a local proxy uses it, or filter in the DOCKER-USER chain"
+                remedy "# Bind to 127.0.0.1 (\"127.0.0.1:PORT:PORT\") if only a local proxy uses it, or filter in the DOCKER-USER chain. Rules there see the port of the container, not the published one: match the published one with -m conntrack --ctorigdstport PORT"
             else
                 info "[$rt] $cname publishes ${pubs% } on all interfaces"
             fi
@@ -289,7 +289,7 @@ _oci_container_checks() {
                 f_resource container "$cname"
                 f_evidence command "$rt inspect $cname" "HostConfig.Memory=0"
                 warn "[$rt] No memory limit: $cname  [CIS 5.10]"
-                remedy "# Add --memory=256m (or appropriate) to $cname"; }
+                remedy "# Look at its use over a busy period (docker stats), then add --memory with a value well above the peak to $cname: the kernel stops a container that needs more"; }
         fi
 
     done <<< "$containers"

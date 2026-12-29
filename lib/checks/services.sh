@@ -14,7 +14,7 @@ run_services_check() {
         f_resource user "$_u"
         f_evidence command "groups $_u" "docker"
         fail "User '$_u' is in 'docker' group — equivalent to passwordless root"
-        remedy "gpasswd -d $(_q "$_u") docker  # requires logout to take effect"
+        remedy "gpasswd -d $(_q "$_u") docker  # requires logout to take effect; after that this user needs sudo for docker"
     fi
     if groups "$_u" 2>/dev/null | grep -qw microk8s; then
         f_resource user "$_u"
@@ -109,7 +109,7 @@ run_services_check() {
 
     if ! $IPS_FOUND; then
         fail "No intrusion prevention system (fail2ban or CrowdSec)"
-        remedy "apt-get install -y fail2ban && systemctl enable --now fail2ban"
+        remedy "$(_pkg_install fail2ban fail2ban "systemctl enable --now fail2ban")  # on RHEL and its rebuilds the package is in EPEL"
     fi
 
     section "Database Exposure"
@@ -136,7 +136,7 @@ run_services_check() {
                 f_resource service "postgresql:5432"
                 f_evidence file "$PG_HBA" "$(grep -vE "^\s*(#|$)" "$PG_HBA" | grep "[[:space:]]trust$" | head -3 | tr -s '\n\t ' ' ')"
                 fail "pg_hba.conf: 'trust' auth — passwordless DB access"
-                remedy "# Replace 'trust' with 'scram-sha-256' or 'md5' in $PG_HBA"
+                remedy "# Give every role that logs in a password first (\\password ROLE in psql, with password_encryption = scram-sha-256), or it is refused. Then copy $PG_HBA, replace 'trust' with 'scram-sha-256', run SELECT pg_reload_conf(); and check that no line of pg_hba_file_rules has an error. Keep a session open until a new login works"
             else
                 f_resource service "postgresql:5432"
                 f_evidence file "$PG_HBA" "no line with the method trust"
@@ -149,7 +149,7 @@ run_services_check() {
         f_resource port "6379/tcp"
         f_evidence command "ss -tln" "$(_svc_where 6379)"
         fail "Redis (6379) exposed on public interface"
-        remedy "sed -i 's/^bind .*/bind 127.0.0.1/' /etc/redis/redis.conf && systemctl restart redis"
+        remedy "# Clients on other machines lose access, and a Redis that does not save to disk loses its data at a restart: run redis-cli BGSAVE first. Then set bind 127.0.0.1 -::1 in redis.conf and restart Redis"
     fi
     # Redis without requirepass answers PING with +PONG; with a password, -NOAUTH
     local _ra
@@ -229,7 +229,7 @@ run_services_check() {
             Elasticsearch) remedy "# enable security: xpack.security.enabled: true in elasticsearch.yml, then set passwords (elasticsearch-reset-password)" ;;
             CouchDB)       remedy "# create an admin in local.ini [admins] and set [chttpd] require_valid_user = true, then restart couchdb" ;;
             Solr)          remedy "# enable the BasicAuthPlugin in security.json (bin/solr auth enable), bind SOLR_JETTY_HOST=127.0.0.1 unless remote clients need it" ;;
-            RabbitMQ)      remedy "rabbitmqctl delete_user guest   # after creating your own admin user" ;;
+            RabbitMQ)      remedy "# create your own admin first: rabbitmqctl add_user NAME, rabbitmqctl set_user_tags NAME administrator, rabbitmqctl set_permissions -p / NAME '.*' '.*' '.*'. Move the programs that log in as guest, then: rabbitmqctl delete_user guest" ;;
             etcd)          remedy "# enable client TLS auth (--client-cert-auth, --trusted-ca-file) or etcdctl auth enable; bind --listen-client-urls to localhost" ;;
         esac
     done
@@ -265,7 +265,7 @@ run_services_check() {
             f_evidence command "ss -tln" "$(_svc_where 27017)"
             fail "MongoDB (27017) exposed on public interface — authorization not confirmed"
         fi
-        remedy "# in mongod.conf: net.bindIp: 127.0.0.1 and security.authorization: enabled, then: systemctl restart mongod"
+        remedy "# First create an administrator in the admin database and a user for each program (mongosh, db.createUser), and give the programs their login: without one they are refused. Then in mongod.conf: net.bindIp: 127.0.0.1 and security.authorization: enabled, and systemctl restart mongod. Clients on other machines lose access"
     fi
 
     if _svc_public_tcp 3306; then

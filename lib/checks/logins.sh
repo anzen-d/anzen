@@ -21,7 +21,7 @@ run_logins_check() {
             PERM_OCT=$(stat -c "%a" "$f" 2>/dev/null)
             if [ $((8#$PERM_OCT & 022)) -ne 0 ] 2>/dev/null; then
                 warn "Cron file writable by group/other: $f ($PERM_OCT)"
-                remedy "chmod 644 $(_q "$f")"
+                remedy "chmod go-w $(_q "$f")"
             fi
         done
     done
@@ -79,7 +79,7 @@ run_logins_check() {
 
     if [ -n "$no_expiry" ]; then
         warn "Accounts with password that never expires:$no_expiry"
-        remedy "# For each account: chage -M 90 <username>"
+        remedy "# For each account: chage -M 90 -W 14 <username>. A password older than 90 days must then be changed at the next login, so tell the user first"
     else
         ok "All human accounts have password expiry configured"
     fi

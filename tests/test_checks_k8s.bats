@@ -51,7 +51,10 @@ kubectl() {
     case "$*" in
         "config current-context") echo prod; return ;;
         "config view"*) printf 'https://k8s.example.com:6443'; return ;;
-        "get --raw /version") [ "$DENY" != unreachable ]; return ;;
+        "get --raw /version")
+            [ "$DENY" != unreachable ] || return 1
+            [ -z "$VER" ] || printf '{\n  "major": "1",\n  "gitVersion": "%s",\n  "platform": "linux/amd64"\n}\n' "$VER"
+            return 0 ;;
         cluster-info) [ -z "$DENY" ]; return ;;
     esac
     [ "$1" = get ] || return 1
@@ -328,6 +331,36 @@ WARN	[k8s] No default deny for Ingress in namespace: demo
 WARN	[k8s] No default deny for Ingress in namespace: half
 WARN	[k8s] No default deny for Ingress in namespace: open
 EOF
+}
+
+@test "k8s: steps that change the cluster are held back in remediate.sh" {
+    BINDINGS=$'ci-deployer\tServiceAccount/ci ' SA=$'demo\t' LABELS=$'demo\t{}'
+    _first_checks_only; _run
+    source "$ANZEN_DIR/lib/remediate.sh"
+    generate_remediate_script "$BATS_TEST_TMPDIR/r.sh" >/dev/null
+    grep -q '^#   kubectl .*kubectl delete clusterrolebinding' "$BATS_TEST_TMPDIR/r.sh"
+    grep -q '^#   kubectl patch serviceaccount default' "$BATS_TEST_TMPDIR/r.sh"
+    grep -q '^#   kubectl label --dry-run=server namespace demo' "$BATS_TEST_TMPDIR/r.sh"
+    run grep -E '^[^#]*kubectl ' "$BATS_TEST_TMPDIR/r.sh"
+    [ "$status" -eq 1 ]
+}
+
+@test "k8s control plane: from 1.36 an unset audit log limit is enough" {
+    local n
+    _limits() { VER=$1; _part control_plane; _lines 'audit-log-max' | grep -c '^WARN' || true; }
+    BAD=true
+    [ "$(_limits v1.35.9)" -eq 3 ]
+    [ "$(_limits v1.36.0)" -eq 0 ]
+    [ "$(_limits v1.37.1+k3s1)" -eq 0 ]
+    [ "$(_limits v2.0.0)" -eq 0 ]
+    # Not known: still reported, and the remedy says so
+    for n in "" garbage v1.x; do [ "$(_limits "$n")" -eq 3 ]; done
+    VER=""; _part control_plane; _has "From Kubernetes 1.36 the default is enough"
+    # The path has no default
+    VER=v1.36.0; _part control_plane; _has "--audit-log-path is set"
+    # A value that is set counts, also when it is too low
+    _low() { _cp kube-apiserver --audit-log-maxage=5 | _k8s_flag_scan yes | grep 'audit_log_age'; }
+    [[ "$(_low)" == *bad* ]]
 }
 
 @test "k8s control plane: kubeadm flags" {

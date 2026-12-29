@@ -242,7 +242,13 @@ left for you:
   you are working in);
 - SSH changes that decide who can log in (`Port`, `PasswordAuthentication no`,
   `PermitRootLogin no`, `AllowUsers`);
-- killing a process.
+- killing a process;
+- `kubectl` commands that change the cluster, and `lxc config set`;
+- closing a port with `ufw deny`, or turning off routing;
+- kernel settings that can stop programs or hardware (SELinux enforcing, strict
+  reverse path filter, `rmmod`, blocked USB disks, no kexec);
+- taking a user out of a group;
+- commands that open an editor (`visudo`, `systemctl edit`).
 
 Run those yourself, one at a time. For SSH and firewall changes keep a second
 session open and test a new login before you close it.

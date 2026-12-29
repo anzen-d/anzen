@@ -27,6 +27,28 @@ _remedy_manual_reason() {
     elif [[ "$cmd" == *hosts.deny* ]]; then
         # Debian/Ubuntu sshd is built with TCP wrappers (libwrap)
         echo "denies network logins through TCP wrappers, which can lock you out of SSH"
+    elif [[ "$cmd" =~ ${b}(visudo|systemctl[[:space:]]+edit)([[:space:]]|$) && "$cmd" != *EDITOR=* ]]; then
+        echo "opens an editor"
+    elif [[ "$cmd" =~ ${b}kubectl[[:space:]]+(delete|patch|label|annotate|apply|replace|edit|scale|set|drain)[[:space:]] ]]; then
+        echo "changes the cluster, which can stop pods or take access away"
+    elif [[ "$cmd" =~ ${b}lxc[[:space:]]+config[[:space:]]+set[[:space:]] ]]; then
+        echo "changes a container, and programs in it may need the old setting"
+    elif [[ "$cmd" =~ ${b}gpasswd[[:space:]]+-d[[:space:]] ]]; then
+        echo "takes a user out of a group that their scripts may need"
+    elif [[ "$cmd" =~ ufw[[:space:]]+deny[[:space:]] ]]; then
+        echo "closes a port, so clients on other machines lose access"
+    elif [[ "$cmd" =~ ${b}setenforce[[:space:]]+1 ]]; then
+        echo "enforces SELinux, which stops what its policy denies"
+    elif [[ "$cmd" == *net.ipv4.ip_forward=0* ]]; then
+        echo "stops routing, which containers, virtual machines and VPNs need"
+    elif [[ "$cmd" == *.rp_filter=1* ]]; then
+        echo "drops traffic that comes in on another interface than the way back"
+    elif [[ "$cmd" == *kexec_load_disabled=1* ]]; then
+        echo "stops kdump from loading its kernel, and only a reboot undoes it"
+    elif [[ "$cmd" =~ ${b}rmmod[[:space:]] ]]; then
+        echo "takes a module out of the kernel, and a keyboard or a disk can need it"
+    elif [[ "$cmd" =~ blacklist[[:space:]]+usb.storage ]]; then
+        echo "blocks USB disks, and a machine that starts from one would not start"
     fi
 }
 

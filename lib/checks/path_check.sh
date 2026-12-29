@@ -61,7 +61,7 @@ run_path_check_check() {
     # Check LD_PRELOAD
     if [ -n "${LD_PRELOAD:-}" ]; then
         fail "LD_PRELOAD is set: $LD_PRELOAD"
-        remedy "unset LD_PRELOAD  # and remove from shell profiles"
+        remedy "# in your own shell: unset LD_PRELOAD, and remove it from the shell profiles"
     else
         ok "LD_PRELOAD not set"
     fi
@@ -69,7 +69,7 @@ run_path_check_check() {
     # Check LD_LIBRARY_PATH
     if [ -n "${LD_LIBRARY_PATH:-}" ]; then
         warn "LD_LIBRARY_PATH is set: $LD_LIBRARY_PATH"
-        remedy "unset LD_LIBRARY_PATH  # can be abused for library hijacking"
+        remedy "# in your own shell: unset LD_LIBRARY_PATH, and remove it from the shell profiles; it can be abused for library hijacking"
     else
         ok "LD_LIBRARY_PATH not set"
     fi

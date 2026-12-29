@@ -87,7 +87,7 @@ run_tls_check() {
             f_resource certificate "$cert"
             f_evidence command "openssl x509 -enddate" "notAfter=$expiry"
             fail "Certificate EXPIRED: $cert ($subject)"
-            remedy "certbot renew --force-renewal  # or replace cert at $cert"
+            remedy "certbot renew  # or replace cert at $cert"
         elif [ "$days_left" -le "$fail_days" ]; then
             f_resource certificate "$cert"
             f_evidence command "openssl x509 -enddate" "notAfter=$expiry"
@@ -126,7 +126,7 @@ run_tls_check() {
             f_resource service "$port/tcp"
             f_evidence network "127.0.0.1:$port" "notAfter=$expiry"
             fail "TLS cert EXPIRED on port $port"
-            remedy "certbot renew --force-renewal  # port $port cert expired"
+            remedy "certbot renew  # port $port cert expired"
         elif [ "$days_left" -le "$fail_days" ]; then
             f_resource service "$port/tcp"
             f_evidence network "127.0.0.1:$port" "notAfter=$expiry"

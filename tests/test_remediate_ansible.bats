@@ -72,6 +72,20 @@ sed -i '1i Port 2222' /etc/ssh/sshd_config && sshd -t
 sed -i '1i AllowUsers admin' /etc/ssh/sshd_config && sshd -t
 systemctl disable --now rpcbind.socket rpcbind.service && ufw deny 111
 echo 'ALL: ALL' >> /etc/hosts.deny  # then whitelist in hosts.allow
+sed -i 's/^SELINUX=permissive/SELINUX=enforcing/' /etc/selinux/config && setenforce 1
+visudo  # remove the rule
+systemctl edit web.service  # add a line
+kubectl get clusterrolebinding x -o yaml > x.yaml && kubectl delete clusterrolebinding x  # review first
+kubectl patch serviceaccount default -n demo -p '{"automountServiceAccountToken": false}'
+kubectl label --dry-run=server namespace demo pod-security.kubernetes.io/enforce=baseline
+lxc config set web security.nesting false
+gpasswd -d alice docker
+ufw deny 3306
+sysctl -w net.ipv4.ip_forward=0
+sysctl -w net.ipv4.conf.all.rp_filter=1
+sysctl -w kernel.kexec_load_disabled=1
+rmmod bluetooth
+echo 'blacklist usb-storage' >> /etc/modprobe.d/anzen-blacklist.conf
 EOF
 }
 
@@ -119,7 +133,7 @@ EOF
     generate_ansible_playbook "$PB" > "$BATS_TEST_TMPDIR/n2"
     cmp "$BATS_TEST_TMPDIR/n1" "$BATS_TEST_TMPDIR/n2"
     grep -A1 '^# MANUAL: ' "$BATS_TEST_TMPDIR/r.sh" | sed -n 's/^#   //p' > "$BATS_TEST_TMPDIR/m1"
-    [ "$(wc -l < "$BATS_TEST_TMPDIR/m1")" -ge 9 ]
+    [ "$(wc -l < "$BATS_TEST_TMPDIR/m1")" -ge 23 ]
     q '
 for t in steps:
     if "manual" in t["tags"] or "advice" in t["tags"]:

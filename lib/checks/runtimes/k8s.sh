@@ -99,7 +99,7 @@ _k8s_checks() {
         200)
             _k8s_f k8s.api.anonymous_access k8s.cluster "$_K8S_CLUSTER"
             warn "[k8s] API server responds to unauthenticated requests"
-            remedy "# Set --anonymous-auth=false in kube-apiserver manifest" ;;
+            remedy "# Find what lets them in: kubectl get clusterrolebindings,rolebindings -A -o wide | grep -E 'anonymous|unauthenticated', or AlwaysAllow in --authorization-mode. Save that binding (kubectl get clusterrolebinding NAME -o yaml > FILE), delete it, then check that curl -k https://SERVER:6443/api gives 401 or 403. Do not set --anonymous-auth=false on kubeadm: its health checks send no login, so the kubelet would restart the API server again and again" ;;
         401)
             _k8s_pass k8s.api.anonymous_access "API server requires authentication" ;;
         403)
@@ -135,7 +135,7 @@ _k8s_checks() {
             f_evidence api "kubectl get clusterrolebindings" "$subjects"
             warn "[k8s] cluster-admin binding: $binding ($subjects)"
             if [[ "$binding" == *%* ]]; then remedy "# Its name holds control characters: find it with kubectl get clusterrolebindings -o json"
-            else remedy "kubectl delete clusterrolebinding $(_q "$binding")  # review first"; fi
+            else remedy "kubectl get clusterrolebinding $(_q "$binding") -o yaml > $(_q "$binding.yaml") && kubectl delete clusterrolebinding $(_q "$binding")  # review first: whoever it names loses all rights, so check that another admin login works. Undo: kubectl replace --force -f with the saved file"; fi
         done <<< "$_K8S_OUT"
         # OK comes from k8s/rbac.sh, when the other bindings give none either
         $found || _K8S_ADMIN_OK=true
@@ -230,7 +230,7 @@ _k8s_checks() {
                 _k8s_f k8s.service_accounts.default_token k8s.serviceaccount "$ns/default"
                 f_evidence api "kubectl get serviceaccounts" "automountServiceAccountToken is not false"
                 warn "[k8s] Default SA token automount enabled in namespace: $ns  [CIS 5.1.6]"
-                remedy "kubectl patch serviceaccount default -n $(_q "$ns") -p '{\"automountServiceAccountToken\": false}'"
+                remedy "kubectl patch serviceaccount default -n $(_q "$ns") -p '{\"automountServiceAccountToken\": false}'  # first give each pod that uses the API its own service account: with the default one it fails at its next start. Find them: kubectl get pods -n $(_q "$ns") -o custom-columns=POD:.metadata.name,ACCOUNT:.spec.serviceAccountName"
             done <<< "$automount_ns"
         else
             _k8s_pass k8s.service_accounts.default_token "Default SA token automount disabled in all namespaces"
@@ -253,7 +253,7 @@ _k8s_checks() {
                 found=true
                 _k8s_f k8s.namespaces.network_policy k8s.namespace "$ns"
                 warn "[k8s] No NetworkPolicy in namespace: $ns  [CIS 5.3.2]"
-                remedy "# Add a default-deny NetworkPolicy to namespace $ns"
+                remedy "# In namespace $ns: first add policies that allow the traffic the pods need (DNS on port 53 too), then a default-deny NetworkPolicy, which cuts everything else"
             done <<< "$_K8S_OUT"
             $found || _k8s_pass k8s.namespaces.network_policy "All namespaces have NetworkPolicy defined"
         fi
@@ -271,7 +271,7 @@ _k8s_checks() {
                 [ -z "$ns" ] && continue
                 _k8s_f k8s.namespaces.pod_security k8s.namespace "$ns"
                 warn "[k8s] No Pod Security Standard label on namespace: $ns  [CIS 5.2]"
-                remedy "kubectl label namespace $(_q "$ns") pod-security.kubernetes.io/enforce=baseline"
+                remedy "kubectl label --dry-run=server namespace $(_q "$ns") pod-security.kubernetes.io/enforce=baseline  # changes nothing and lists the pods that break the rule. Fix them first, then run it without --dry-run=server: new pods that break the rule are refused"
             done <<< "$no_pss_ns"
         else
             _k8s_pass k8s.namespaces.pod_security "All namespaces have Pod Security Standard labels"
@@ -288,7 +288,7 @@ _k8s_checks() {
         _k8s_f k8s.etcd.encryption_at_rest k8s.cluster "$_K8S_CLUSTER"
         [ "$etcd" -ne 2 ] || f_status manual
         warn "[k8s] etcd encryption at rest not confirmed  [CIS 1.2.31]"
-        remedy "# Configure --encryption-provider-config in kube-apiserver"
+        remedy "# Keep a copy of the key and of kube-apiserver.yaml outside /etc/kubernetes/manifests. Then, one control plane node at a time, mount the same key file, set --encryption-provider-config and wait until kubectl get nodes answers: with a wrong path or file the API server does not start. Last, write the old secrets again: kubectl get secrets -A -o json | kubectl replace -f -"
     fi
 
     _k8s_rbac_checks

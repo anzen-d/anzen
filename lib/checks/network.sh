@@ -59,7 +59,7 @@ run_network_check() {
         else
             f_evidence command "systemctl is-active firewalld" "not active"
             warn "firewalld installed but not running"
-            remedy "systemctl enable --now firewalld"
+            remedy "firewall-offline-cmd --add-port=$ssh_port/tcp && systemctl enable --now firewalld  # the rule keeps SSH reachable; open what else clients use first"
         fi
     fi
 
@@ -87,7 +87,9 @@ run_network_check() {
 
     if ! $fw_active; then
         fail "No active firewall detected (checked: ufw, firewalld, nftables, iptables)"
-        remedy "apt-get install -y ufw && ufw allow $ssh_port/tcp && ufw enable"
+        local fw_on="ufw allow $ssh_port/tcp && ufw enable"
+        [ "${PKG_MGR:-apt}" = apt ] || fw_on="firewall-offline-cmd --add-port=$ssh_port/tcp && systemctl enable --now firewalld"
+        remedy "$(_pkg_install ufw firewalld "$fw_on")"
     fi
 
     section "Open Ports & Services"
