@@ -37,7 +37,7 @@ _anzen_complete() {
         return
     fi
 
-    local opts="--html --txt --json --remediate --parallel -p
+    local opts="--html --txt --json --remediate --ansible --parallel -p
                 --baseline --diff --quiet -q --no-color
                 --version -v --help -h
                 --output= --config= --check= --remote= --schedule=

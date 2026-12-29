@@ -34,6 +34,7 @@ _anzen() {
         '--txt[Generate plain-text report]' \
         '--json[Generate JSON report]' \
         '--remediate[Generate remediation script]' \
+        '--ansible[Generate Ansible remediation playbook]' \
         '--sarif[Generate SARIF 2.1.0 report]' \
         '--csv[Generate CSV report with control references]' \
         '--strict[Exit non-zero on WARN too]' \

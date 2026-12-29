@@ -18,6 +18,7 @@ GENERATE_JSON=false
 GENERATE_SARIF=false
 GENERATE_CSV=false
 GENERATE_REMEDIATE=false
+GENERATE_ANSIBLE=false
 PARALLEL=false
 BASELINE=false
 DIFF=false
@@ -51,6 +52,7 @@ for arg in "$@"; do
         --sarif)         GENERATE_SARIF=true ;;
         --csv)           GENERATE_CSV=true ;;
         --remediate)     GENERATE_REMEDIATE=true ;;
+        --ansible)       GENERATE_ANSIBLE=true ;;
         --parallel|-p)   PARALLEL=true ;;
         --baseline)      BASELINE=true ;;
         --diff)          DIFF=true ;;
@@ -95,6 +97,7 @@ Output:
   --sarif              SARIF 2.1.0 report for GitHub/GitLab code scanning
   --csv                CSV of the findings, with NIST / CIS control references
   --remediate          Generate remediate.sh from current findings
+  --ansible            Same fixes as an Ansible playbook
   --output=FILE        Override output path; with several formats, the extension
                        is replaced per format (out.html, out.txt, out.json, ...)
 
@@ -283,6 +286,8 @@ source "$ANZEN_DIR/lib/controls.sh"
 source "$ANZEN_DIR/lib/lessons.sh"
 source "$ANZEN_DIR/lib/baseline.sh"
 source "$ANZEN_DIR/lib/remediate.sh"
+# shellcheck source=lib/remediate_ansible.sh
+source "$ANZEN_DIR/lib/remediate_ansible.sh"
 source "$ANZEN_DIR/lib/notify.sh"
 source "$ANZEN_DIR/lib/history.sh"
 source "$ANZEN_DIR/lib/agent.sh"
@@ -600,6 +605,11 @@ if $GENERATE_REMEDIATE; then
     REMEDIATE_FILE="$REPORT_DIR/remediate_${TIMESTAMP}.sh"
     REMEDY_COUNT=$(generate_remediate_script "$REMEDIATE_FILE")
     echo -e "${BOLD}${CYAN}  Remediate : $REMEDIATE_FILE ($REMEDY_COUNT commands)${NC}"
+fi
+if $GENERATE_ANSIBLE; then
+    PLAYBOOK_FILE="$REPORT_DIR/remediate_${TIMESTAMP}.yml"
+    REMEDY_COUNT=$(generate_ansible_playbook "$PLAYBOOK_FILE")
+    echo -e "${BOLD}${CYAN}  Ansible   : $PLAYBOOK_FILE ($REMEDY_COUNT findings)${NC}"
 fi
 
 # ── Baseline ──────────────────────────────────────────────────────────────────
