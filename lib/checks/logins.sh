@@ -70,7 +70,7 @@ run_logins_check() {
     while IFS=: read -r uname _ uid _ _ _ shell; do
         [[ "$uid" =~ ^[0-9]+$ ]] || continue
         [ "$uid" -lt 1000 ] && continue
-        echo "$shell" | grep -qE "(nologin|false|halt|sync|shutdown)$" && continue
+        grep -qE "(nologin|false|halt|sync|shutdown)$" <<< "$shell" && continue
         exp=$(_priv chage -l "$uname" 2>/dev/null | grep "Password expires" | cut -d: -f2 | xargs)
         if [ "$exp" = "never" ]; then
             no_expiry="$no_expiry $uname"

@@ -10,13 +10,13 @@ run_services_check() {
     section "Docker & Containers"
 
     local _u; _u=$(_invoking_user)
-    if groups "$_u" 2>/dev/null | grep -qw docker; then
+    if grep -qw docker < <(groups "$_u" 2>/dev/null); then
         f_resource user "$_u"
         f_evidence command "groups $_u" "docker"
         fail "User '$_u' is in 'docker' group — equivalent to passwordless root"
         remedy "gpasswd -d $(_q "$_u") docker  # requires logout to take effect; after that this user needs sudo for docker"
     fi
-    if groups "$_u" 2>/dev/null | grep -qw microk8s; then
+    if grep -qw microk8s < <(groups "$_u" 2>/dev/null); then
         f_resource user "$_u"
         f_evidence command "groups $_u" "microk8s"
         warn "User '$_u' is in 'microk8s' group — verify cluster RBAC"
@@ -82,7 +82,7 @@ run_services_check() {
     fi
 
     if ! $IPS_FOUND && command -v docker &>/dev/null; then
-        if docker ps 2>/dev/null | grep -qi "fail2ban"; then
+        if grep -qi "fail2ban" < <(docker ps 2>/dev/null); then
             ok "fail2ban running in Docker"; IPS_FOUND=true
         fi
     fi
@@ -102,7 +102,7 @@ run_services_check() {
     fi
 
     if ! $IPS_FOUND && command -v docker &>/dev/null; then
-        if docker ps 2>/dev/null | grep -qi "crowdsec"; then
+        if grep -qi "crowdsec" < <(docker ps 2>/dev/null); then
             ok "CrowdSec running in Docker"; IPS_FOUND=true
         fi
     fi
@@ -114,7 +114,7 @@ run_services_check() {
 
     section "Database Exposure"
 
-    if ss -tlnp 2>/dev/null | grep -q ":5432[[:space:]]"; then
+    if grep -q ":5432[[:space:]]" < <(ss -tlnp 2>/dev/null); then
         if _svc_public_tcp 5432; then
             f_resource port "5432/tcp"
             f_evidence command "ss -tln" "$(_svc_where 5432)"
@@ -132,7 +132,7 @@ run_services_check() {
                 f_status error
                 f_evidence file "$PG_HBA" "not readable"
                 warn "Could not read pg_hba.conf — authentication not checked"
-            elif grep -vE "^\s*(#|$)" "$PG_HBA" 2>/dev/null | grep -q "[[:space:]]trust$"; then
+            elif grep -qE '^[[:space:]]*[^#[:space:]].*[[:space:]]trust$' "$PG_HBA" 2>/dev/null; then
                 f_resource service "postgresql:5432"
                 f_evidence file "$PG_HBA" "$(grep -vE "^\s*(#|$)" "$PG_HBA" | grep "[[:space:]]trust$" | head -3 | tr -s '\n\t ' ' ')"
                 fail "pg_hba.conf: 'trust' auth — passwordless DB access"
@@ -213,7 +213,7 @@ run_services_check() {
         _a=$(_svc_probe_addr "$_port")
         [ -n "$_a" ] || continue
         _r=$(_svc_http "$_a" "$_port" "$_path" "$_body" "$_auth") || continue
-        [ "${_r%%	*}" = 200 ] && printf '%s' "${_r#*	}" | grep -qE "$_match" || continue
+        [ "${_r%%	*}" = 200 ] && grep -qE "$_match" <<< "${_r#*	}" || continue
         _what="answers without authentication"
         [ -n "$_auth" ] && _what="accepts the default ${_auth%%:*} login"
         if _svc_public_tcp "$_port"; then
@@ -277,7 +277,7 @@ run_services_check() {
 
     section "Samba / SMB"
 
-    if ss -tlnp 2>/dev/null | grep -qE ":(139|445)[[:space:]]"; then
+    if grep -qE ":(139|445)[[:space:]]" < <(ss -tlnp 2>/dev/null); then
         local smb_port=445
         [ -n "$(_svc_listen_addrs 445)" ] || smb_port=139
         f_resource service "smb:$smb_port"

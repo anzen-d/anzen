@@ -137,7 +137,7 @@ _oci_container_checks() {
     # DOCKER-USER chain are the supported way to filter them
     local fw="" docker_user=false
     if [ "$rt" = "docker" ]; then
-        ufw status 2>/dev/null | grep -q '^Status: active' && fw=ufw
+        grep -q '^Status: active' < <(ufw status 2>/dev/null) && fw=ufw
         [ -z "$fw" ] && systemctl is-active --quiet firewalld 2>/dev/null && fw=firewalld
         [ "$(iptables -S DOCKER-USER 2>/dev/null | grep -cv -- '-N DOCKER-USER\|-j RETURN$')" -gt 0 ] && docker_user=true
     fi

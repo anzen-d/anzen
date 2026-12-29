@@ -86,7 +86,7 @@ run_modules_check() {
         done
     elif command -v lsmod &>/dev/null; then
         for mod in "${risky_modules[@]}"; do
-            if lsmod 2>/dev/null | grep -q "^${mod} "; then
+            if grep -q "^${mod} " < <(lsmod 2>/dev/null); then
                 loaded_risky+=("$mod")
             fi
         done

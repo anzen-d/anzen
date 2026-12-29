@@ -527,9 +527,11 @@ fi
 # For the v2 report. A selected module without a run time did not reach its end
 # shellcheck disable=SC2031
 {
+    # No "cut | grep -q": with pipefail, cut can fail when grep stops reading early
+    ran=$'\n'$(cut -f1 "$TIMES_FILE" 2>/dev/null)$'\n'
     for mod in "${ALL_MODULES[@]}"; do
         if ! _should_run "$mod"; then printf 'not_selected\t%s\n' "$mod"
-        elif cut -f1 "$TIMES_FILE" 2>/dev/null | grep -qxF -- "$mod"; then printf 'run\t%s\n' "$mod"
+        elif [[ $ran == *$'\n'"$mod"$'\n'* ]]; then printf 'run\t%s\n' "$mod"
         else printf 'failed\t%s\n' "$mod"; fi
     done
     for mod in "${UNLOADED_MODULES[@]}"; do printf 'failed\t%s\n' "$mod"; done

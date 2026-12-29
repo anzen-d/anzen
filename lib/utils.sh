@@ -69,7 +69,7 @@ _svc_listen_addrs() {
 
 # _svc_public_tcp PORT — true if PORT listens on a non-loopback address
 _svc_public_tcp() {
-    _svc_listen_addrs "$1" | grep -qvE '^(127\.|::1$)'
+    grep -qvE '^(127\.|::1$)' < <(_svc_listen_addrs "$1")
 }
 
 # _svc_probe_addr PORT — address to connect to for a local probe of PORT

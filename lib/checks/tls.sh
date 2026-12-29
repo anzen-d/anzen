@@ -9,7 +9,7 @@
 _tls_weak_cert() {
     local label=$1 text bits sig subj iss
     text=$(openssl x509 -noout -text -subject -issuer -nameopt RFC2253 2>/dev/null) || return 0
-    if echo "$text" | grep -q "Public Key Algorithm: rsaEncryption"; then
+    if grep -q "Public Key Algorithm: rsaEncryption" <<< "$text"; then
         bits=$(echo "$text" | grep -oE "Public-Key: \(([0-9]+) bit\)" | grep -oE "[0-9]+" | head -1)
         if [ -n "$bits" ] && [ "$bits" -lt 2048 ]; then
             f_resource certificate "$label"
@@ -21,7 +21,7 @@ _tls_weak_cert() {
     sig=$(echo "$text" | grep -m1 "Signature Algorithm:" | awk '{print $3}')
     subj=$(echo "$text" | sed -n 's/^subject=//p')
     iss=$(echo "$text" | sed -n 's/^issuer=//p')
-    if [ "$subj" != "$iss" ] && echo "$sig" | grep -qiE "^(sha1|md5)"; then
+    if [ "$subj" != "$iss" ] && grep -qiE "^(sha1|md5)" <<< "$sig"; then
         f_resource certificate "$label"
         f_evidence command "openssl x509 -text" "Signature Algorithm: $sig"
         warn "TLS certificate signed with $sig: $label"
@@ -29,8 +29,8 @@ _tls_weak_cert() {
     fi
     # Browsers and most TLS clients ignore the CN: a CA-issued server
     # certificate without a SAN fails name checks. CA certificates have none
-    if [ "$subj" != "$iss" ] && ! echo "$text" | grep -q "CA:TRUE" && \
-       ! echo "$text" | grep -q "X509v3 Subject Alternative Name"; then
+    if [ "$subj" != "$iss" ] && ! grep -q "CA:TRUE" <<< "$text" && \
+       ! grep -q "X509v3 Subject Alternative Name" <<< "$text"; then
         f_resource certificate "$label"
         f_evidence command "openssl x509 -text" "subject=$subj, no X509v3 Subject Alternative Name"
         warn "TLS certificate without a Subject Alternative Name: $label"

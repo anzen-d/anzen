@@ -154,7 +154,7 @@ run_proxmox_check() {
     if _pveproxy_all "$deny" || [ "$policy" = deny ]; then limited=1; fi
     if _pveproxy_all "$allow"; then limited=0; fi
     if [ "$fw" = 0 ] && [ "$limited" -eq 0 ] \
-        && _svc_listen_addrs 8006 | grep -qxE '0\.0\.0\.0|\*|::'; then
+        && grep -qxE '0\.0\.0\.0|\*|::' < <(_svc_listen_addrs 8006); then
         if [ -z "$allow$deny" ]; then
             warn "Proxmox VE web interface (port 8006) accepts every client address: no ALLOW_FROM and the firewall is off"
         else

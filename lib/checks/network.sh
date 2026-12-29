@@ -39,7 +39,7 @@ run_network_check() {
     if command -v ufw &>/dev/null; then
         UFW_STATUS=$(_priv ufw status 2>/dev/null | head -1)
         # -w: "inactive" contains "active"
-        if echo "$UFW_STATUS" | grep -qw "active"; then
+        if grep -qw "active" <<< "$UFW_STATUS"; then
             f_evidence command "ufw status" "$UFW_STATUS"
             ok "UFW firewall is active"
             fw_active=true

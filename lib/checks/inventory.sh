@@ -51,7 +51,7 @@ run_inventory_check() {
     [ -n "$admins" ] && info "Administrators (sudo/wheel/admin): $(printf '%s' "$admins" | tr ',' '\n' | sort -u | paste -sd, - | sed 's/,/, /g')"
 
     if command -v lsblk >/dev/null 2>&1; then
-        if lsblk -rno TYPE 2>/dev/null | grep -qx crypt; then info "Disk encryption: dm-crypt/LUKS volumes present"
+        if grep -qx crypt < <(lsblk -rno TYPE 2>/dev/null); then info "Disk encryption: dm-crypt/LUKS volumes present"
         else info "Disk encryption: no dm-crypt/LUKS volumes"; fi
     fi
     if command -v mokutil >/dev/null 2>&1; then

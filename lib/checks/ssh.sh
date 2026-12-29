@@ -227,11 +227,11 @@ _ssh_settings_check() {
 
     # PermitRootLogin
     VAL=$(_ssh_val "PermitRootLogin"); VAL=${VAL:-yes}
-    if echo "$VAL" | grep -qi "^yes$"; then
+    if grep -qi "^yes$" <<< "$VAL"; then
         _ssh_seen PermitRootLogin
         fail "PermitRootLogin: yes — direct root SSH login allowed"
         remedy "sed -i '1i PermitRootLogin no' /etc/ssh/sshd_config && $(_sshd_reload)"
-    elif echo "$VAL" | grep -qi "prohibit-password\|without-password"; then
+    elif grep -qi "prohibit-password\|without-password" <<< "$VAL"; then
         _ssh_seen PermitRootLogin
         ok "PermitRootLogin: $VAL (key-only root)"
     else
@@ -241,7 +241,7 @@ _ssh_settings_check() {
 
     # PasswordAuthentication
     VAL=$(_ssh_val "PasswordAuthentication"); VAL=${VAL:-yes}
-    if echo "$VAL" | grep -qi "^yes$"; then
+    if grep -qi "^yes$" <<< "$VAL"; then
         _ssh_seen PasswordAuthentication
         warn "PasswordAuthentication: yes — password logins allowed (prefer keys)"
         remedy "sed -i '1i PasswordAuthentication no' /etc/ssh/sshd_config && $(_sshd_reload)"
@@ -252,7 +252,7 @@ _ssh_settings_check() {
 
     # PermitEmptyPasswords
     VAL=$(_ssh_val "PermitEmptyPasswords"); VAL=${VAL:-no}
-    if echo "$VAL" | grep -qi "^yes$"; then
+    if grep -qi "^yes$" <<< "$VAL"; then
         _ssh_seen PermitEmptyPasswords
         fail "PermitEmptyPasswords: yes"
         remedy "sed -i '1i PermitEmptyPasswords no' /etc/ssh/sshd_config && $(_sshd_reload)"
@@ -263,7 +263,7 @@ _ssh_settings_check() {
 
     # X11Forwarding
     VAL=$(_ssh_val "X11Forwarding"); VAL=${VAL:-no}
-    if echo "$VAL" | grep -qi "^yes$"; then
+    if grep -qi "^yes$" <<< "$VAL"; then
         _ssh_seen X11Forwarding
         warn "X11Forwarding: yes — disable unless needed"
         remedy "sed -i '1i X11Forwarding no' /etc/ssh/sshd_config && $(_sshd_reload)"
@@ -275,7 +275,7 @@ _ssh_settings_check() {
     # AllowTcpForwarding — port forwarding turns any SSH account into a tunnel
     # past the firewall (to internal services, or back out with -R)
     VAL=$(_ssh_val "AllowTcpForwarding"); VAL=${VAL:-yes}
-    if echo "$VAL" | grep -qiE "^(yes|all|remote)$"; then
+    if grep -qiE "^(yes|all|remote)$" <<< "$VAL"; then
         _ssh_seen AllowTcpForwarding
         warn "AllowTcpForwarding: $VAL — SSH users can tunnel past the firewall"
         remedy "sed -i '1i AllowTcpForwarding no' /etc/ssh/sshd_config && $(_sshd_reload)  # or Match User <admin> to keep it for one user"
@@ -286,7 +286,7 @@ _ssh_settings_check() {
 
     # PermitTunnel — tun/tap devices give a full layer-3/2 VPN over SSH
     VAL=$(_ssh_val "PermitTunnel"); VAL=${VAL:-no}
-    if echo "$VAL" | grep -qi "^no$"; then
+    if grep -qi "^no$" <<< "$VAL"; then
         _ssh_seen PermitTunnel
         ok "PermitTunnel: no"
     else
@@ -298,7 +298,7 @@ _ssh_settings_check() {
     # GatewayPorts — remote forwards bound to all interfaces publish services
     # from the SSH client's side to the whole network
     VAL=$(_ssh_val "GatewayPorts"); VAL=${VAL:-no}
-    if echo "$VAL" | grep -qiE "^(yes|clientspecified)$"; then
+    if grep -qiE "^(yes|clientspecified)$" <<< "$VAL"; then
         _ssh_seen GatewayPorts
         warn "GatewayPorts: $VAL — remote port forwards can listen on all interfaces"
         remedy "sed -i '1i GatewayPorts no' /etc/ssh/sshd_config && $(_sshd_reload)"
@@ -310,7 +310,7 @@ _ssh_settings_check() {
     # PermitUserEnvironment — ~/.ssh/environment can set LD_PRELOAD and get
     # around ForceCommand and restricted shells
     VAL=$(_ssh_val "PermitUserEnvironment"); VAL=${VAL:-no}
-    if echo "$VAL" | grep -qi "^no$"; then
+    if grep -qi "^no$" <<< "$VAL"; then
         _ssh_seen PermitUserEnvironment
         ok "PermitUserEnvironment: no"
     else
@@ -322,7 +322,7 @@ _ssh_settings_check() {
     # AllowAgentForwarding — root (or an attacker as root) on this host can use
     # every forwarded agent while its session is open. A policy choice: INFO
     VAL=$(_ssh_val "AllowAgentForwarding"); VAL=${VAL:-yes}
-    if echo "$VAL" | grep -qi "^no$"; then
+    if grep -qi "^no$" <<< "$VAL"; then
         _ssh_seen AllowAgentForwarding
         ok "AllowAgentForwarding: no"
     else
@@ -332,7 +332,7 @@ _ssh_settings_check() {
     # Host-based and rhosts trust: a login is accepted because of the client
     # host name, so one compromised host opens every host that trusts it
     VAL=$(_ssh_val "HostbasedAuthentication"); VAL=${VAL:-no}
-    if echo "$VAL" | grep -qi "^yes$"; then
+    if grep -qi "^yes$" <<< "$VAL"; then
         _ssh_seen HostbasedAuthentication
         warn "HostbasedAuthentication: yes — logins are trusted by client host instead of a user key"
         remedy "sed -i '1i HostbasedAuthentication no' /etc/ssh/sshd_config && $(_sshd_reload)"
@@ -341,7 +341,7 @@ _ssh_settings_check() {
         ok "HostbasedAuthentication: no"
     fi
     VAL=$(_ssh_val "IgnoreRhosts"); VAL=${VAL:-yes}
-    if echo "$VAL" | grep -qi "^no$"; then
+    if grep -qi "^no$" <<< "$VAL"; then
         _ssh_seen IgnoreRhosts
         warn "IgnoreRhosts: no — ~/.rhosts and ~/.shosts files are honoured"
         remedy "sed -i '1i IgnoreRhosts yes' /etc/ssh/sshd_config && $(_sshd_reload)"
@@ -401,7 +401,7 @@ _ssh_settings_check() {
 
     # UseDNS
     VAL=$(_ssh_val "UseDNS"); VAL=${VAL:-yes}
-    if echo "$VAL" | grep -qi "^yes$"; then
+    if grep -qi "^yes$" <<< "$VAL"; then
         _ssh_seen UseDNS
         warn "UseDNS: yes — can slow logins"
         remedy "sed -i '1i UseDNS no' /etc/ssh/sshd_config && $(_sshd_reload)"
@@ -438,7 +438,7 @@ _ssh_settings_check() {
     if [ -n "$CIPHERS" ] && [ -n "$MACS" ] && [ -n "$KEXALGS" ]; then
         _ssh_seen Ciphers
         ok "Ciphers/MACs/KexAlgorithms explicitly configured"
-        if echo "$CIPHERS" | grep -qiE "arcfour|3des|blowfish|cast|rc4"; then
+        if grep -qiE "arcfour|3des|blowfish|cast|rc4" <<< "$CIPHERS"; then
             _ssh_seen Ciphers
             fail "Weak ciphers in SSH config: $CIPHERS"
             # "-" takes the weak ones out of OpenSSH's own list, so clients that
@@ -447,7 +447,7 @@ _ssh_settings_check() {
         fi
         # Only MACs outside OpenSSH's own default list (sshd_config(5)): hmac-sha1
         # and umac-64 are in it, so a stock Ubuntu/Debian sshd stays quiet
-        if echo "$MACS" | grep -qiE "md5|-96|ripemd"; then
+        if grep -qiE "md5|-96|ripemd" <<< "$MACS"; then
             _ssh_seen MACs
             warn "Potentially weak MACs: $MACS"
         fi

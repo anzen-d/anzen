@@ -49,7 +49,7 @@ run_nginx_proxy_manager_check() {
         hosts=$((hosts + 1))
         local id; id=$(basename "$f" .conf)
 
-        if ! echo "$conf" | grep -qE '^[[:space:]]*(deny all;|auth_basic[[:space:]]+[^o]|auth_request[[:space:]]|include[[:space:]].*(authelia|authentik|oauth2))'; then
+        if ! grep -qE '^[[:space:]]*(deny all;|auth_basic[[:space:]]+[^o]|auth_request[[:space:]]|include[[:space:]].*(authelia|authentik|oauth2))' <<< "$conf"; then
             if _npm_is_public "$name"; then
                 public=$((public + 1))
             else
@@ -59,10 +59,10 @@ run_nginx_proxy_manager_check() {
             fi
         fi
 
-        if ! echo "$conf" | grep -qE '^[[:space:]]*listen[[:space:]].*443'; then
+        if ! grep -qE '^[[:space:]]*listen[[:space:]].*443' <<< "$conf"; then
             warn "Proxy host $name serves plain HTTP only"
             remedy "# NPM → Proxy Host $id → SSL: request a certificate and enable Force SSL"
-        elif ! echo "$conf" | grep -q 'include conf.d/include/force-ssl.conf'; then
+        elif ! grep -q 'include conf.d/include/force-ssl.conf' <<< "$conf"; then
             warn "Proxy host $name does not force HTTPS"
             remedy "# NPM → Proxy Host $id → SSL → Force SSL"
         fi
@@ -73,7 +73,7 @@ run_nginx_proxy_manager_check() {
 
     # The admin UI (port 81) should not be reachable from outside
     # A LAN address is fine; only wildcard binds reach every interface
-    if _svc_listen_addrs 81 | grep -qxE '0\.0\.0\.0|\*|::'; then
+    if grep -qxE '0\.0\.0\.0|\*|::' < <(_svc_listen_addrs 81); then
         warn "NPM admin UI port 81 listens on all interfaces"
         remedy "# publish it as 127.0.0.1:81:81 (or a LAN address) in the NPM compose file"
     fi

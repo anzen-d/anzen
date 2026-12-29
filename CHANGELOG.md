@@ -41,6 +41,10 @@ All notable changes to this project are documented here. The format follows
   not count as a limit, and an API path without an answer is INFO.
 
 ### Fixed
+- Text found early in a large answer was lost (`echo "$x" | grep -q` with
+  `pipefail`). A web page of about 60 KB or more could hide a stack trace, which
+  then showed as OK, and the name of the app behind a port. A port that was
+  labelled wrongly gets the right name, so the ID of that finding changes.
 - Fix commands that could do harm: `--anonymous-auth=false` without its probes,
   deleting a cluster-admin binding without a copy, and others. They now say what
   breaks and give a safe order, and `remediate.sh` and the playbook hold more

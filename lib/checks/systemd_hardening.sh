@@ -60,7 +60,7 @@ run_systemd_hardening_check() {
     [ "$unprotected" -eq 0 ] && ok "All checked services have adequate systemd hardening"
 
     # Check if systemd-analyze security is available
-    if systemctl --version 2>/dev/null | grep -q "systemd 2[4-9][0-9]"; then
+    if grep -q "systemd 2[4-9][0-9]" < <(systemctl --version 2>/dev/null); then
         info "Tip: run 'systemd-analyze security' for detailed per-service scores"
     fi
 
