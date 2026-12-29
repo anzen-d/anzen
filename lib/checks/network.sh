@@ -81,7 +81,7 @@ run_network_check() {
         else
             f_evidence command "iptables -L INPUT -n" "$RULES rules"
             warn "iptables present but INPUT chain appears default-ACCEPT"
-            remedy "iptables -A INPUT -i lo -j ACCEPT && iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT && iptables -A INPUT -p tcp --dport $ssh_port -j ACCEPT && iptables -P INPUT DROP  # allow rules first, drop policy last"
+            remedy "iptables -A INPUT -i lo -j ACCEPT && iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT && iptables -A INPUT -p tcp --dport $ssh_port -j ACCEPT && iptables -P INPUT DROP  # allow rules first, drop policy last. A reboot drops them: save them with iptables-persistent or the iptables service of your system"
         fi
     fi
 

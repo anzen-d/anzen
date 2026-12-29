@@ -294,3 +294,15 @@ PY
     echo "$output"
     [ "$status" -eq 0 ]
 }
+
+@test "steps that can stop a service or an updater are MANUAL, an SSH key is not" {
+    source "$ANZEN_DIR/lib/remediate.sh"
+    local r
+    for r in 'chmod 600 /etc/ssl/private/web.key' 'chmod 600 /srv/a\ b.pem' 'pacman -Syu' \
+             'chown root:root /usr/local/bin/tool && chmod 755 /usr/local/bin/tool'; do
+        [ -n "$(_remedy_manual_reason "$r")" ] || { echo "runs: $r"; false; }
+    done
+    for r in 'chmod 600 /home/a/.ssh/id_ed25519' 'chmod 600 /root/.aws/credentials' 'chown root:root /etc/crontab'; do
+        [ -z "$(_remedy_manual_reason "$r")" ] || { echo "held back: $r"; false; }
+    done
+}

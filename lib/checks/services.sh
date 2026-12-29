@@ -119,7 +119,7 @@ run_services_check() {
             f_resource port "5432/tcp"
             f_evidence command "ss -tln" "$(_svc_where 5432)"
             warn "PostgreSQL listening on 0.0.0.0:5432"
-            remedy "# set listen_addresses = 'localhost' in postgresql.conf, then: systemctl restart postgresql"
+            remedy "# set listen_addresses = 'localhost' in postgresql.conf, then: systemctl restart postgresql. Clients on other machines lose access: check with ss -tn 'sport = :5432' first"
         else
             f_resource service "postgresql:5432"
             f_evidence command "ss -tln" "$(_svc_where 5432)"
@@ -272,7 +272,7 @@ run_services_check() {
         f_resource port "3306/tcp"
         f_evidence command "ss -tln" "$(_svc_where 3306)"
         warn "MySQL/MariaDB (3306) exposed on public interface"
-        remedy "# set bind-address = 127.0.0.1 in my.cnf, then: systemctl restart mysql"
+        remedy "# set bind-address = 127.0.0.1 in my.cnf, then: systemctl restart mysql. Clients on other machines lose access: check with ss -tn 'sport = :3306' first"
     fi
 
     section "Samba / SMB"

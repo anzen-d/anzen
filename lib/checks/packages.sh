@@ -65,7 +65,7 @@ run_packages_check() {
                 fi
             else
                 warn "unattended-upgrades not installed"
-                remedy "apt-get install -y unattended-upgrades && dpkg-reconfigure -plow unattended-upgrades"
+                remedy "apt-get install -y unattended-upgrades && echo unattended-upgrades unattended-upgrades/enable_auto_updates boolean true | debconf-set-selections && dpkg-reconfigure -f noninteractive unattended-upgrades"
             fi
             ;;
 

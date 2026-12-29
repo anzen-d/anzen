@@ -49,6 +49,12 @@ _remedy_manual_reason() {
         echo "takes a module out of the kernel, and a keyboard or a disk can need it"
     elif [[ "$cmd" =~ blacklist[[:space:]]+usb.storage ]]; then
         echo "blocks USB disks, and a machine that starts from one would not start"
+    elif [[ "$cmd" =~ ${b}pacman[[:space:]]+-Syu ]]; then
+        echo "upgrades the whole system and asks questions"
+    elif [[ "$cmd" =~ ${b}chmod[[:space:]]+600[[:space:]].*\.(key|pem)[\'[:space:]]*$ ]]; then
+        echo "a service that reads this key as another user would stop working"
+    elif [[ "$cmd" =~ ${b}chown[[:space:]]+root:root[[:space:]].*/s?bin/ ]]; then
+        echo "a program that updates itself needs its owner"
     fi
 }
 

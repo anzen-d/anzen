@@ -39,6 +39,13 @@ All notable changes to this project are documented here. The format follows
   not count as a limit, and an API path without an answer is INFO.
 
 ### Fixed
+- Fix commands that could do harm: `--anonymous-auth=false` without its probes,
+  deleting a cluster-admin binding without a copy, and others. They now say what
+  breaks and give a safe order, and `remediate.sh` and the playbook hold more
+  steps back as MANUAL.
+- Fix commands that were wrong: AppArmor, SELinux, cron, `minlen`, chrony,
+  certbot, DOCKER-USER ports, and systems without apt.
+- Kubernetes 1.36 and newer: no false warning about audit log limits.
 - Fleet: two hosts with the same short name no longer overwrite each other's
   report, and downloads have a size limit (20 MB).
 - macOS: paths and names from launchd files are quoted in the fix commands, a
