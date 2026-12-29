@@ -19,7 +19,17 @@ run_docker_security_check() {
     # ── OCI-compatible runtimes (docker/podman/nerdctl share same CLI) ─────────
     for rt in docker podman nerdctl; do
         command -v "$rt" &>/dev/null || continue
-        "$rt" info &>/dev/null 2>&1  || continue
+        if ! "$rt" info &>/dev/null; then
+            # With no socket the daemon is off; with one, containers may be
+            # running that this user cannot see
+            if [ "$rt" = docker ] && [ -S /var/run/docker.sock ]; then
+                f_status error
+                f_evidence command "docker info" "exit status not 0, /var/run/docker.sock exists"
+                warn "[docker] Could not check the containers: docker info failed"
+                remedy "# run the audit as root, and check the daemon with: docker info"
+            fi
+            continue
+        fi
         found_any=true
         info "Runtime detected: $rt"
         _oci_daemon_checks  "$rt"

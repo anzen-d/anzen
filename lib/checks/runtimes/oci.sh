@@ -11,26 +11,50 @@ _oci_daemon_checks() {
             local sm sg
             sm=$(stat -c "%a" /var/run/docker.sock 2>/dev/null)
             sg=$(stat -c "%G" /var/run/docker.sock 2>/dev/null)
-            [ $((8#${sm:-0} & 8#002)) -ne 0 ] \
-                && { fail "Docker socket world-writable  [CIS 1.2.1]"
-                     remedy "chmod 660 /var/run/docker.sock"; } \
-                || ok "Docker socket permissions OK ($sm, group: $sg)"
+            if [ $((8#${sm:-0} & 8#002)) -ne 0 ]; then
+                f_resource file /var/run/docker.sock
+                f_evidence command "stat /var/run/docker.sock" "mode $sm, group $sg"
+                fail "Docker socket world-writable  [CIS 1.2.1]"
+                remedy "chmod 660 /var/run/docker.sock"
+            else
+                f_resource file /var/run/docker.sock
+                f_evidence command "stat /var/run/docker.sock" "mode $sm, group $sg"
+                ok "Docker socket permissions OK ($sm, group: $sg)"
+            fi
         fi
 
         local dj="/etc/docker/daemon.json"
         if [ -f "$dj" ]; then
-            grep -q '"no-new-privileges".*true' "$dj" 2>/dev/null \
-                && ok "Docker: no-new-privileges=true  [CIS 2.18]" \
-                || { warn "Docker: no-new-privileges not set globally  [CIS 2.18]"
-                     remedy "# Add to $dj: \"no-new-privileges\": true"; }
-            grep -q '"userns-remap"' "$dj" 2>/dev/null \
-                && ok "Docker: user namespace remapping configured  [CIS 2.8]" \
-                || { warn "Docker: userns-remap not configured  [CIS 2.8]"
-                     remedy "# Add to $dj: \"userns-remap\": \"default\""; }
-            grep -q '"live-restore".*true' "$dj" 2>/dev/null \
-                && ok "Docker: live-restore enabled" \
-                || { warn "Docker: live-restore not enabled"
-                     remedy "# Add to $dj: \"live-restore\": true"; }
+            if grep -q '"no-new-privileges".*true' "$dj" 2>/dev/null; then
+                f_resource service docker
+                f_evidence file "$dj" "no-new-privileges is true"
+                ok "Docker: no-new-privileges=true  [CIS 2.18]"
+            else
+                f_resource service docker
+                f_evidence file "$dj" "no-new-privileges is not true"
+                warn "Docker: no-new-privileges not set globally  [CIS 2.18]"
+                remedy "# Add to $dj: \"no-new-privileges\": true"
+            fi
+            if grep -q '"userns-remap"' "$dj" 2>/dev/null; then
+                f_resource service docker
+                f_evidence file "$dj" "userns-remap is set"
+                ok "Docker: user namespace remapping configured  [CIS 2.8]"
+            else
+                f_resource service docker
+                f_evidence file "$dj" "userns-remap is not set"
+                warn "Docker: userns-remap not configured  [CIS 2.8]"
+                remedy "# Add to $dj: \"userns-remap\": \"default\""
+            fi
+            if grep -q '"live-restore".*true' "$dj" 2>/dev/null; then
+                f_resource service docker
+                f_evidence file "$dj" "live-restore is true"
+                ok "Docker: live-restore enabled"
+            else
+                f_resource service docker
+                f_evidence file "$dj" "live-restore is not true"
+                warn "Docker: live-restore not enabled"
+                remedy "# Add to $dj: \"live-restore\": true"
+            fi
         else
             info "No /etc/docker/daemon.json found"
         fi
@@ -42,6 +66,8 @@ _oci_daemon_checks() {
         dver=$(docker version --format '{{.Server.Version}}' 2>/dev/null)
         if [ -n "$authz" ] && [[ "$dver" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] \
            && [ "$(printf '%s\n' "${BASH_REMATCH[0]}" 29.3.1 | sort -V | head -1)" != "29.3.1" ]; then
+            f_resource service docker
+            f_evidence command "docker version" "server $dver, authorization plugin(s): $authz"
             warn "Docker Engine older than 29.3.1 with an authorization plugin: an oversized API request skips the plugin (CVE-2026-34040)"
             remedy "# installed: $(_q "$dver"), plugin(s): $(_q "$authz") — update Docker Engine to 29.3.1 or later (a distribution package may carry the fix under an older number)"
         fi
@@ -55,6 +81,8 @@ _oci_daemon_checks() {
 
     podman)
         local uid; uid=$(id -u 2>/dev/null)
+        f_resource service podman
+        f_evidence command "id -u" "$uid"
         [ "$uid" -eq 0 ] \
             && { warn "Podman running as root — consider rootless mode"
                  remedy "# Run Podman as a non-root user for better isolation"; } \
@@ -63,6 +91,8 @@ _oci_daemon_checks() {
         local sock="/run/user/${uid}/podman/podman.sock"
         if [ -S "$sock" ]; then
             local sm; sm=$(stat -c "%a" "$sock" 2>/dev/null)
+            f_resource file "$sock"
+            f_evidence command "stat $sock" "mode $sm"
             [ $((8#${sm:-0} & 8#002)) -ne 0 ] \
                 && { fail "Podman socket world-writable: $sock"
                      remedy "chmod 660 $(_q "$sock")"; } \
@@ -74,6 +104,8 @@ _oci_daemon_checks() {
         local sock="/run/containerd/containerd.sock"
         if [ -S "$sock" ]; then
             local sm; sm=$(stat -c "%a" "$sock" 2>/dev/null)
+            f_resource file "$sock"
+            f_evidence command "stat $sock" "mode $sm"
             [ $((8#${sm:-0} & 8#002)) -ne 0 ] \
                 && { fail "containerd socket world-writable"
                      remedy "chmod 660 $(_q "$sock")"; } \
@@ -90,10 +122,15 @@ _oci_daemon_checks() {
 _oci_container_checks() {
     local rt=$1
     local containers
-    containers=$("$rt" ps --format '{{.ID}} {{.Names}}' 2>/dev/null) || return
+    if ! containers=$("$rt" ps --format '{{.ID}} {{.Names}}' 2>/dev/null); then
+        f_status error
+        f_evidence command "$rt ps" "exit status not 0"
+        warn "[$rt] Could not list the running containers: $rt ps failed"
+        return
+    fi
     [ -z "$containers" ] && { info "[$rt] No running containers"; return; }
 
-    local priv=0 root=0 hostnet=0 mounts=0 caps=0 ns=0 envsec=0
+    local priv=0 root=0 hostnet=0 mounts=0 caps=0 ns=0 envsec=0 unknown=0
 
     # Docker publishes ports with its own iptables rules, ahead of ufw and
     # firewalld: "ufw deny 8080" does not stop a published 8080. Rules in the
@@ -109,8 +146,18 @@ _oci_container_checks() {
         [ -z "$cid" ] && continue
 
         local is_priv
-        is_priv=$("$rt" inspect "$cid" --format '{{.HostConfig.Privileged}}' 2>/dev/null)
+        if ! is_priv=$("$rt" inspect "$cid" --format '{{.HostConfig.Privileged}}' 2>/dev/null); then
+            # Every answer below would be empty and read as a setting
+            f_resource container "$cname"
+            f_status error
+            f_evidence command "$rt inspect $cname" "exit status not 0"
+            warn "[$rt] Could not check $cname: $rt inspect failed"
+            unknown=$((unknown+1))
+            continue
+        fi
         [ "$is_priv" = "true" ] && {
+            f_resource container "$cname"
+            f_evidence command "$rt inspect $cname" "HostConfig.Privileged=true"
             fail "[$rt] Privileged container: $cname  [CIS 5.4]"
             remedy "# Remove --privileged from $cname; use --cap-add for specific caps"
             priv=$((priv+1)); }
@@ -118,6 +165,8 @@ _oci_container_checks() {
         local cuser
         cuser=$("$rt" inspect "$cid" --format '{{.Config.User}}' 2>/dev/null)
         { [ -z "$cuser" ] || [ "$cuser" = "root" ] || [ "$cuser" = "0" ]; } && {
+            f_resource container "$cname"
+            f_evidence command "$rt inspect $cname" "Config.User=${cuser:-(empty)}"
             warn "[$rt] Running as root: $cname  [CIS 5.1]"
             remedy "# Add USER <nonroot> in the Dockerfile for $cname"
             root=$((root+1)); }
@@ -125,6 +174,8 @@ _oci_container_checks() {
         local netmode
         netmode=$("$rt" inspect "$cid" --format '{{.HostConfig.NetworkMode}}' 2>/dev/null)
         [ "$netmode" = "host" ] && {
+            f_resource container "$cname"
+            f_evidence command "$rt inspect $cname" "HostConfig.NetworkMode=host"
             fail "[$rt] --network=host: $cname  [CIS 5.9]"
             remedy "# Use a bridge network instead of --network=host in $cname"
             hostnet=$((hostnet+1)); }
@@ -137,6 +188,8 @@ _oci_container_checks() {
             case "$vol" in
                 ""|/) ;;
                 /etc|/proc|/sys|/var/run/docker.sock|/run/docker.sock|/run/podman|/root)
+                    f_resource container "$cname"
+                    f_evidence command "$rt inspect $cname" "Mounts: $vol"
                     fail "[$rt] $cname mounts sensitive path: $vol  [CIS 5.5]"
                     remedy "# Remove or restrict the $vol mount in $cname"
                     mounts=$((mounts+1)) ;;
@@ -145,8 +198,8 @@ _oci_container_checks() {
 
         # One inspect for the rest: capabilities, namespaces, security options,
         # environment and published ports, one "key=value" per line
-        local cfg line cap bad_caps="" warn_caps="" sec_env="" pubs=""
-        cfg=$("$rt" inspect "$cid" --format '{{range .HostConfig.CapAdd}}cap={{.}}{{println}}{{end}}pid={{.HostConfig.PidMode}}{{println}}ipc={{.HostConfig.IpcMode}}{{println}}{{range .HostConfig.SecurityOpt}}sec={{.}}{{println}}{{end}}{{range .Config.Env}}env={{.}}{{println}}{{end}}{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}port={{.HostIp}} {{$p}}{{println}}{{end}}{{end}}' 2>/dev/null)
+        local cfg line cap bad_caps="" warn_caps="" sec_env="" pubs="" hports=""
+        cfg=$("$rt" inspect "$cid" --format '{{range .HostConfig.CapAdd}}cap={{.}}{{println}}{{end}}pid={{.HostConfig.PidMode}}{{println}}ipc={{.HostConfig.IpcMode}}{{println}}{{range .HostConfig.SecurityOpt}}sec={{.}}{{println}}{{end}}{{range .Config.Env}}env={{.}}{{println}}{{end}}{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}port={{.HostIp}} {{$p}} {{.HostPort}}{{println}}{{end}}{{end}}' 2>/dev/null)
         while IFS= read -r line; do
             case $line in
                 cap=*)
@@ -159,15 +212,23 @@ _oci_container_checks() {
                         NET_ADMIN|NET_RAW|SYS_TIME|BPF|PERFMON|SYS_BOOT) warn_caps+=" $cap" ;;
                     esac ;;
                 pid=host)
+                    f_resource container "$cname"
+                    f_evidence command "$rt inspect $cname" "HostConfig.PidMode=host"
                     fail "[$rt] $cname shares the host PID namespace (pid: host)  [CIS 5.15]"
                     remedy "# Remove pid: host from $cname"; ns=$((ns+1)) ;;
                 ipc=host)
+                    f_resource container "$cname"
+                    f_evidence command "$rt inspect $cname" "HostConfig.IpcMode=host"
                     warn "[$rt] $cname shares the host IPC namespace (ipc: host)  [CIS 5.16]"
                     remedy "# Remove ipc: host from $cname"; ns=$((ns+1)) ;;
                 sec=*seccomp*unconfined*)
+                    f_resource container "$cname"
+                    f_evidence command "$rt inspect $cname" "HostConfig.SecurityOpt: ${line#sec=}"
                     warn "[$rt] $cname runs without a seccomp profile  [CIS 5.21]"
                     remedy "# Remove security_opt seccomp=unconfined from $cname"; ns=$((ns+1)) ;;
                 sec=*apparmor*unconfined*)
+                    f_resource container "$cname"
+                    f_evidence command "$rt inspect $cname" "HostConfig.SecurityOpt: ${line#sec=}"
                     warn "[$rt] $cname runs without AppArmor confinement  [CIS 5.1]"
                     remedy "# Remove security_opt apparmor=unconfined from $cname"; ns=$((ns+1)) ;;
                 env=*)
@@ -180,23 +241,40 @@ _oci_container_checks() {
                     [ -n "${line#*=}" ] && sec_env+=" ${line%%=*}" ;;
                 port=*)
                     line=${line#port=}
-                    case ${line%% *} in ""|0.0.0.0|::) pubs+=" ${line#* }" ;; esac ;;
+                    # "ADDRESS CONTAINER_PORT/PROTO HOST_PORT"
+                    case ${line%% *} in ""|0.0.0.0|::)
+                        line=${line#* }; pubs+=" ${line%% *}"
+                        [[ "$line" != *" "?* ]] || hports+=" ${line##* }" ;;
+                    esac ;;
             esac
         done <<< "$cfg"
         if [ -n "$bad_caps" ]; then
+            f_resource container "$cname"
+            f_evidence command "$rt inspect $cname" "HostConfig.CapAdd:$bad_caps$warn_caps"
             fail "[$rt] $cname adds capabilities that allow escaping to the host:$bad_caps  [CIS 5.3]"
             remedy "# Remove cap_add$bad_caps from $cname unless it truly needs them"; caps=$((caps+1))
         elif [ -n "$warn_caps" ]; then
+            f_resource container "$cname"
+            f_evidence command "$rt inspect $cname" "HostConfig.CapAdd:$warn_caps"
             warn "[$rt] $cname adds powerful capabilities:$warn_caps  [CIS 5.3]"
             remedy "# Keep only the capabilities $cname needs (VPN containers need NET_ADMIN)"; caps=$((caps+1))
         fi
         if [ -n "$sec_env" ]; then
+            f_resource container "$cname"
+            f_evidence_redacted command "$rt inspect $cname"
             warn "[$rt] Secrets in environment variables of $cname:$sec_env (readable via docker inspect)"
             remedy "# Use secrets files (*_FILE variables, docker secrets) for $cname"; envsec=$((envsec+1))
         fi
         if [ -n "$pubs" ]; then
             pubs=$(tr ' ' '\n' <<< "$pubs" | sort -u | grep . | tr '\n' ' ')
             if [ -n "$fw" ] && ! $docker_user; then
+                hports=$(tr ' ' '\n' <<< "$hports" | sort -u | grep . | tr '\n' ' '); hports=${hports% }
+                # One host port can be named as the exposed port; a list cannot
+                case $hports in
+                    ""|*" "*) f_resource container "$cname" ;;
+                    *)        f_resource container_port "$cname:$hports" ;;
+                esac
+                f_evidence command "$rt inspect $cname" "NetworkSettings.Ports: ${pubs% }, on host port(s) ${hports:-unknown}"
                 warn "[$rt] $cname publishes ${pubs% } on all interfaces — Docker's rules bypass $fw"
                 remedy "# Bind to 127.0.0.1 (\"127.0.0.1:PORT:PORT\") if only a local proxy uses it, or filter in the DOCKER-USER chain"
             else
@@ -208,12 +286,16 @@ _oci_container_checks() {
             local memlimit
             memlimit=$("$rt" inspect "$cid" --format '{{.HostConfig.Memory}}' 2>/dev/null)
             [ "${memlimit:-0}" -eq 0 ] && {
+                f_resource container "$cname"
+                f_evidence command "$rt inspect $cname" "HostConfig.Memory=0"
                 warn "[$rt] No memory limit: $cname  [CIS 5.10]"
                 remedy "# Add --memory=256m (or appropriate) to $cname"; }
         fi
 
     done <<< "$containers"
 
+    # "No container ..." is only true when every container could be read
+    [ "$unknown" -eq 0 ] || return 0
     [ "$priv"    -eq 0 ] && ok "[$rt] No privileged containers"
     [ "$root"    -eq 0 ] && ok "[$rt] No containers running as root"
     [ "$hostnet" -eq 0 ] && ok "[$rt] No containers on host network"

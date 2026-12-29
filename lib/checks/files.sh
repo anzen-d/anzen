@@ -21,12 +21,18 @@ run_files_check() {
         # ships /etc/shadow as 000)
         local extra=$(( 8#$perm & ~8#$expected & 8#7777 ))
         if [ "$extra" -eq 0 ]; then
+            f_resource file "$file"
+            f_evidence command "stat $file" "$actual"
             ok "$file — $actual"
         elif [ $(( extra & 8#0007 )) -ne 0 ] || [ $(( extra & 8#0222 )) -ne 0 ]; then
             # Readable/writable by everyone, or writable beyond intent
+            f_resource file "$file"
+            f_evidence command "stat $file" "$actual, more than $expected"
             fail "$file — $actual (expected $expected or stricter)"
             remedy "chmod $expected $(_q "$file")"
         else
+            f_resource file "$file"
+            f_evidence command "stat $file" "$actual, more than $expected"
             warn "$file — $actual (expected $expected or stricter)"
             remedy "chmod $expected $(_q "$file")"
         fi
@@ -89,11 +95,14 @@ run_files_check() {
     local ww_count=0
     while IFS= read -r f; do
         [ -n "$f" ] || continue
+        f_resource file "$f"
+        f_evidence command "find / -xdev -type f -perm -o+w" "$f"
         fail "World-writable file: $f"
         remedy "chmod o-w $(_q "$f")"
         ww_count=$((ww_count+1))
     done <<< "$ww_list"
     if [ "$ww_seen" -gt "$ww_cap" ]; then
+        f_evidence command "find / -xdev -type f -perm -o+w" "$ww_seen files"
         warn "World-writable scan capped at $ww_cap — set WW_FILE_CAP in anzen.conf or add EXCLUDE_PATHS"
     fi
 
@@ -105,6 +114,8 @@ run_files_check() {
         # path as a command in remediate.sh
         while IFS= read -r f; do
             [ -n "$f" ] || continue
+            f_resource file "$f"
+            f_evidence command "find $d -perm -o+w" "$f"
             fail "World-writable cron entry: $f"
             remedy "chmod o-w $(_q "$f")"
         done < <(find "$d" -perm -o+w 2>/dev/null)
@@ -126,6 +137,8 @@ run_files_check() {
 
     if [ -n "$SUID" ]; then
         while IFS= read -r f; do
+            f_resource file "$f"
+            f_evidence command "find / -xdev -type f -perm -4000 -o -perm -2000" "$f"
             warn "Unexpected SUID/SGID binary: $f"
             remedy "# check first that it does not need SUID (browser sandbox, vendor tool), then: chmod -s $(_q "$f")"
         done <<< "$SUID"

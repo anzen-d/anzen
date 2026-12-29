@@ -5,6 +5,9 @@
 
 _SYSCTL_CONF="/etc/sysctl.d/99-anzen-hardening.conf"
 
+# _kernel_seen KEY VALUE — resource and evidence of a finding about a sysctl
+_kernel_seen() { f_resource sysctl "$1"; f_evidence command "sysctl -n $1" "$2"; }
+
 run_kernel_check() {
     section "Kernel Hardening (sysctl)"
 
@@ -17,8 +20,10 @@ run_kernel_check() {
             return
         fi
         if [ "$val" = "$expected" ]; then
+            _kernel_seen "$key" "$val"
             ok "$label: $val"
         else
+            _kernel_seen "$key" "$val"
             [ "$severity" = "fail" ] && fail "$label: $val (expected $expected)" \
                                      || warn "$label: $val (expected $expected)"
             remedy "sysctl -w ${key}=${expected} && echo '${key}=${expected}' >> $_SYSCTL_CONF"
@@ -41,21 +46,35 @@ run_kernel_check() {
 
     local fwd
     fwd=$(_sysctl net.ipv4.ip_forward 2>/dev/null)
-    if [ "$fwd" = "1" ]; then
+    if [ -z "$fwd" ]; then
+        f_status error
+        _kernel_seen net.ipv4.ip_forward "not readable"
+        info "net.ipv4.ip_forward: could not be read"
+    elif [ "$fwd" = "1" ]; then
+        _kernel_seen net.ipv4.ip_forward "$fwd"
         warn "IP forwarding enabled — verify intent (expected on routers/container hosts)"
     else
+        _kernel_seen net.ipv4.ip_forward "$fwd"
         ok "IP forwarding disabled"
     fi
 
     fwd=$(_sysctl net.ipv6.conf.all.forwarding 2>/dev/null)
+    # No such key: the kernel has no IPv6 and forwards none
+    _kernel_seen net.ipv6.conf.all.forwarding "${fwd:-not available}"
     [ "$fwd" = "1" ] && warn "IPv6 forwarding enabled — verify intent" || ok "IPv6 forwarding disabled"
 
     local sr
     sr=$(_sysctl net.ipv4.conf.all.send_redirects 2>/dev/null)
-    if [ "$sr" = "1" ]; then
+    if [ -z "$sr" ]; then
+        f_status error
+        _kernel_seen net.ipv4.conf.all.send_redirects "not readable"
+        info "net.ipv4.conf.all.send_redirects: could not be read"
+    elif [ "$sr" = "1" ]; then
+        _kernel_seen net.ipv4.conf.all.send_redirects "$sr"
         warn "Sending ICMP redirects enabled"
         remedy "sysctl -w net.ipv4.conf.all.send_redirects=0 && echo 'net.ipv4.conf.all.send_redirects=0' >> $_SYSCTL_CONF"
     else
+        _kernel_seen net.ipv4.conf.all.send_redirects "$sr"
         ok "Sending ICMP redirects disabled"
     fi
 
@@ -66,8 +85,10 @@ run_kernel_check() {
     if [ -z "$bpf" ]; then
         info "kernel.unprivileged_bpf_disabled: not available on this kernel"
     elif [ "$bpf" = "1" ] || [ "$bpf" = "2" ]; then
+        _kernel_seen kernel.unprivileged_bpf_disabled "$bpf"
         ok "Unprivileged eBPF disabled ($bpf)"
     else
+        _kernel_seen kernel.unprivileged_bpf_disabled "$bpf"
         warn "kernel.unprivileged_bpf_disabled=$bpf — any user can load eBPF programs"
         remedy "sysctl -w kernel.unprivileged_bpf_disabled=1 && echo 'kernel.unprivileged_bpf_disabled=1' >> $_SYSCTL_CONF"
     fi
@@ -79,9 +100,11 @@ run_kernel_check() {
     if [ -z "$pt" ]; then
         info "kernel.yama.ptrace_scope: Yama not available on this kernel"
     elif [ "$pt" = "0" ]; then
+        _kernel_seen kernel.yama.ptrace_scope "$pt"
         warn "kernel.yama.ptrace_scope=0 — processes can attach to any process of the same user"
         remedy "sysctl -w kernel.yama.ptrace_scope=1 && echo 'kernel.yama.ptrace_scope=1' >> $_SYSCTL_CONF"
     else
+        _kernel_seen kernel.yama.ptrace_scope "$pt"
         ok "ptrace restricted (kernel.yama.ptrace_scope=$pt)"
     fi
 
@@ -90,9 +113,11 @@ run_kernel_check() {
     local ld
     ld=$(_sysctl dev.tty.ldisc_autoload 2>/dev/null)
     if [ "$ld" = "1" ]; then
+        _kernel_seen dev.tty.ldisc_autoload "$ld"
         warn "dev.tty.ldisc_autoload=1 — unprivileged users can load TTY line-discipline modules"
         remedy "sysctl -w dev.tty.ldisc_autoload=0 && echo 'dev.tty.ldisc_autoload=0' >> $_SYSCTL_CONF"
     elif [ "$ld" = "0" ]; then
+        _kernel_seen dev.tty.ldisc_autoload "$ld"
         ok "TTY line-discipline autoload disabled"
     fi
 
@@ -101,6 +126,7 @@ run_kernel_check() {
     local kx
     kx=$(_sysctl kernel.kexec_load_disabled 2>/dev/null)
     if [ "$kx" = "1" ]; then
+        _kernel_seen kernel.kexec_load_disabled "$kx"
         ok "kexec loading disabled"
     elif [ "$kx" = "0" ]; then
         info "kernel.kexec_load_disabled=0 — root can boot another kernel with kexec (set 1 if you do not use kdump)"
@@ -109,10 +135,12 @@ run_kernel_check() {
     local sd
     sd=$(_sysctl fs.suid_dumpable 2>/dev/null)
     if [ "$sd" = "0" ]; then
+        _kernel_seen fs.suid_dumpable "$sd"
         ok "SUID core dumps disabled"
     elif [ -z "$sd" ]; then
         info "fs.suid_dumpable: not available on this kernel"
     else
+        _kernel_seen fs.suid_dumpable "$sd"
         warn "fs.suid_dumpable=$sd (recommended: 0)"
         remedy "sysctl -w fs.suid_dumpable=0 && echo 'fs.suid_dumpable=0' >> $_SYSCTL_CONF"
     fi
@@ -126,9 +154,11 @@ run_kernel_check() {
             local profiles enforcing
             profiles=$(aa-status 2>/dev/null | grep "profiles are loaded" | awk '{print $1}')
             enforcing=$(aa-status 2>/dev/null | grep "profiles are in enforce mode" | awk '{print $1}')
+            f_evidence command aa-status "${profiles:-?} profiles loaded, ${enforcing:-?} in enforce mode"
             ok "AppArmor enabled (${profiles:-?} profiles, ${enforcing:-?} enforcing)"
             mac_found=true
         else
+            f_evidence command "aa-status --enabled" "exit status not 0"
             warn "AppArmor present but not enabled"
             remedy "aa-enforce /etc/apparmor.d/*  # enforce all profiles"
         fi
@@ -138,10 +168,13 @@ run_kernel_check() {
         local se
         se=$(getenforce 2>/dev/null)
         case "$se" in
-            Enforcing)  ok "SELinux: Enforcing"; mac_found=true ;;
-            Permissive) warn "SELinux: Permissive — not enforcing"
+            Enforcing)  f_evidence command getenforce "$se"
+                        ok "SELinux: Enforcing"; mac_found=true ;;
+            Permissive) f_evidence command getenforce "$se"
+                        warn "SELinux: Permissive — not enforcing"
                         remedy "setenforce 1 && sed -i 's/SELINUX=permissive/SELINUX=enforcing/' /etc/selinux/config" ;;
-            Disabled)   warn "SELinux: Disabled"
+            Disabled)   f_evidence command getenforce "$se"
+                        warn "SELinux: Disabled"
                         remedy "sed -i 's/SELINUX=disabled/SELINUX=enforcing/' /etc/selinux/config && reboot" ;;
         esac
     fi

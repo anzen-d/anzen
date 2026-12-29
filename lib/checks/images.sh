@@ -72,7 +72,7 @@ run_images_check() {
     [ -z "$ids" ] && { info "No running containers"; return 0; }
 
     # ref<TAB>container image ID<TAB>container names — one line per (ref, image ID)
-    local ref running names cur_id created age digests remote stale=0 old=0 unpinned=0 newer=0 total=0
+    local ref running names cur_id created age digests remote stale=0 old=0 unpinned=0 newer=0 total=0 unknown=0
     # shellcheck disable=SC2086  # container IDs: hex, word-splitting is intended
     while IFS=$'\t' read -r ref running names; do
         total=$((total + 1))
@@ -80,6 +80,8 @@ run_images_check() {
         # Unpinned: :latest or no tag (a digest pin counts as pinned)
         if [[ "$ref" != *@sha256:* ]] && { [[ "$ref" == *:latest ]] || [[ "${ref##*/}" != *:* ]]; }; then
             if [ "${IMAGE_WARN_LATEST:-true}" = "true" ]; then
+                f_resource image "$ref"
+                f_evidence command "$rt inspect" "Config.Image=$ref"
                 warn "Unpinned image tag: $ref [$names]"
                 remedy "# pin $ref to a version tag (or @sha256 digest) in the compose file"
             fi
@@ -89,6 +91,8 @@ run_images_check() {
         # Pulled but not recreated: the tag now points at a different image
         cur_id=$("$rt" image inspect --format '{{.Id}}' "$ref" 2>/dev/null)
         if [ -n "$cur_id" ] && [ "$cur_id" != "$running" ]; then
+            f_resource image "$ref"
+            f_evidence command "$rt image inspect" "running $running, tag points to $cur_id"
             warn "Containers run an older image than the pulled $ref [$names]"
             remedy "$rt compose up -d  # in the project directory; or recreate: $names"
             stale=$((stale + 1))
@@ -101,6 +105,8 @@ run_images_check() {
         if [ "$created" -gt 946684800 ]; then
             age=$(( (now - created) / 86400 ))
             if [ "$age" -gt "$max_age" ]; then
+                f_resource image "$ref"
+                f_evidence command "$rt image inspect" "Created=$(date -u -d "@$created" +%F 2>/dev/null)"
                 warn "Image $ref is $age days old (limit $max_age) [$names]"
                 remedy "$rt pull $(_q "$ref")  # then recreate $names, or move to a maintained tag"
                 old=$((old + 1))
@@ -111,7 +117,11 @@ run_images_check() {
         if [ "$check_updates" = "true" ] && [[ "$ref" != *@sha256:* ]]; then
             digests=$("$rt" image inspect --format '{{join .RepoDigests " "}}' "$running" 2>/dev/null)
             remote=$(_image_remote_digest "$ref")
+            [ -n "$remote" ] || unknown=$((unknown + 1))
             if [ -n "$remote" ] && [ -n "$digests" ] && [[ " $digests " != *"@$remote "* ]]; then
+                f_resource image "$ref"
+                f_evidence command "$rt image inspect" "running $digests"
+                f_evidence network "registry of $ref" "$remote"
                 warn "Newer image published for $ref [$names]"
                 remedy "$rt pull $(_q "$ref")  # then recreate $names"
                 newer=$((newer + 1))
@@ -124,6 +134,11 @@ run_images_check() {
              | awk -F'\t' '{ k = $1 "\t" $2; if (!(k in n)) o[++c] = k; n[k] = (n[k] ? n[k] "," : "") $3 }
                            END { for (i = 1; i <= c; i++) print o[i] "\t" n[o[i]] }')
 
+    if [ "$unknown" -gt 0 ]; then
+        f_status error
+        f_evidence network "image registries" "no digest for $unknown image(s)"
+        info "Upstream digest unknown for running images ($unknown): private or local image, or registry not reachable — not checked for updates"
+    fi
     if [ "$total" -gt 0 ] && [ $((stale + old + unpinned + newer)) -eq 0 ]; then
         ok "$total running image(s): pinned, current and newer than $max_age days"
     else

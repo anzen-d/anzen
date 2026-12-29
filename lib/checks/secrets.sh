@@ -29,6 +29,8 @@ run_secrets_check() {
     # Private key files with loose permissions
     local loose_keys=0
     while IFS= read -r f; do
+        f_resource file "$f"
+        f_evidence_redacted file "$f"
         fail "Private key with loose permissions: $f ($(stat -c "%a" "$f" 2>/dev/null))"
         remedy "chmod 600 $(_q "$f")"
         loose_keys=$((loose_keys+1))
@@ -42,6 +44,8 @@ run_secrets_check() {
     done <<< "$key_files" | head -10)
     if [ -n "$world_keys" ]; then
         while IFS= read -r f; do
+            f_resource file "$f"
+            f_evidence_redacted file "$f"
             fail "World-readable private key: $f"
             remedy "chmod 600 $(_q "$f")"
         done <<< "$world_keys"
@@ -50,6 +54,8 @@ run_secrets_check() {
     # .env files readable by current user
     local env_count=0
     while IFS= read -r f; do
+        f_resource file "$f"
+        f_evidence_redacted file "$f"
         warn ".env file found: $f"
         env_count=$((env_count+1))
         [ "$env_count" -ge 5 ] && break
@@ -61,9 +67,13 @@ run_secrets_check() {
         [ -f "$f" ] || continue
         PERM=$(stat -c "%a" "$f" 2>/dev/null)
         if [ "$PERM" != "600" ]; then
+            f_resource file "$f"
+            f_evidence_redacted file "$f"
             fail "AWS credentials file loose permissions: $f ($PERM)"
             remedy "chmod 600 $(_q "$f")"
         else
+            f_resource file "$f"
+            f_evidence_redacted file "$f"
             ok "AWS credentials protected: $f"
         fi
     done
@@ -71,6 +81,8 @@ run_secrets_check() {
     # .netrc files
     for f in /root/.netrc /home/*/.netrc; do
         [ -f "$f" ] || continue
+        f_resource file "$f"
+        f_evidence_redacted file "$f"
         warn ".netrc file found (may contain plaintext credentials): $f"
         remedy "rm -f $(_q "$f")  # move to ~/.ssh/config or use credential helpers"
     done
@@ -81,8 +93,16 @@ run_secrets_check() {
     while IFS= read -r f; do
         [ -f "$f" ] || continue
         # Skip binary files
-        file "$f" 2>/dev/null | grep -q "text" || continue
+        if command -v file &>/dev/null; then
+            file "$f" 2>/dev/null | grep -q "text" || continue
+        else
+            # Minimal images have no "file": every file was skipped, and the
+            # result was OK. grep -I takes binary files as no match
+            grep -qI . "$f" 2>/dev/null || continue
+        fi
         if grep -qEi "$secret_patterns" "$f" 2>/dev/null; then
+            f_resource file "$f"
+            f_evidence_redacted file "$f"
             warn "Possible hardcoded secret in: $f"
             secret_count=$((secret_count+1))
             [ "$secret_count" -ge 5 ] && break
