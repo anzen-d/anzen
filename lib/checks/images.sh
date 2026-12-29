@@ -81,7 +81,6 @@ run_images_check() {
         if [[ "$ref" != *@sha256:* ]] && { [[ "$ref" == *:latest ]] || [[ "${ref##*/}" != *:* ]]; }; then
             if [ "${IMAGE_WARN_LATEST:-true}" = "true" ]; then
                 f_resource image "$ref"
-                f_evidence command "$rt inspect" "Config.Image=$ref"
                 warn "Unpinned image tag: $ref [$names]"
                 remedy "# pin $ref to a version tag (or @sha256 digest) in the compose file"
             fi

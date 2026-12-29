@@ -16,10 +16,16 @@ setup() {
     for f in utils http_probe output; do source "$ANZEN_DIR/lib/$f.sh"; done
     local c
     for c in f_check f_resource f_asset f_evidence f_evidence_redacted f_status f_cvss; do
-        eval "$c() { local IFS='|'; printf '%s\n' \"$c|\$*\" >> \"\$CALLS\"; }"
+        eval "$c() { local IFS='|'; printf '%s\n' \"$c|\$*\" >> \"\$CALLS\"; _PEND=\$BASHPID; }"
     done
+    _PEND=""
     eval "$(declare -f _record_as | sed '1s/_record_as/_real_record_as/')"
-    _record_as() { printf '== %s %s\n' "$1" "$3" >> "$CALLS"; _real_record_as "$@"; }
+    _record_as() {
+        # Details set outside the subshell of the finding stay behind for the next one
+        [ -z "$_PEND" ] || [ "$_PEND" = "$BASHPID" ] || echo "!! other subshell: $3" >> "$CALLS"
+        _PEND=""
+        printf '== %s %s\n' "$1" "$3" >> "$CALLS"; _real_record_as "$@"
+    }
     _priv() { "$@"; }
 }
 
@@ -35,6 +41,7 @@ _of() {
 # Nothing pending at the end, and never two resources for one finding: both
 # would mean that data of one finding reaches another
 _no_leak() {
+    ! grep '^!!' "$CALLS" || return 1
     [[ "$(tail -1 "$CALLS")" == "== "* ]] || { tail -3 "$CALLS"; return 1; }
     awk '/^== / { r = 0 } /^f_resource/ { if (r++) { print; exit 1 } }' "$CALLS"
 }
@@ -127,6 +134,16 @@ _docker() {
     _docker
     [ "$(_of 'WARN [docker] Secrets in env')" = $'f_resource|container|web\nf_evidence_redacted|command|docker inspect web' ]
     ! grep -q 'hunter2\|t0psecret' "$CALLS" "$FINDINGS_FILE" || false
+}
+
+@test "evidence docker: the real lib/finding.sh writes the same details" {
+    source "$ANZEN_DIR/lib/finding.sh"
+    _f_module docker_security
+    _docker
+    [ "$(wc -l < "$FINDINGS_FILE")" -eq "$(wc -l < "$FINDINGS_FILE.meta")" ]
+    grep -qxF $'docker_security\t\tfail\t\tcontainer\tweb\t\tcommand\x1fdocker inspect web\x1fHostConfig.Privileged=true\x1ffalse' "$FINDINGS_FILE.meta"
+    grep -qF $'docker inspect web\x1f[redacted]\x1ftrue' "$FINDINGS_FILE.meta"
+    ! grep -q 'hunter2\|t0psecret' "$FINDINGS_FILE.meta" || false
 }
 
 @test "evidence docker: levels and IDs as before" {
