@@ -465,4 +465,3 @@ Launch Agents & Daemons	unsigned program	macos.launchd.unsigned	medium	Launch ag
 Launch Agents & Daemons	.	macos.launchd.writable	high	Normal users can change what a launch agent or daemon runs	-
 Kernel & System Extensions	.	macos.extensions.kernel	medium	Third-party kernel extension is loaded	-
 Trust Stores	^no certificate stores|could not be read	tls.truststore.distrusted_ca	high	A distrusted CA certificate is trusted	-
-Indicators of Compromise	^indicator list not found	compromise.malware.indicator	critical	Known malware on this host	-
