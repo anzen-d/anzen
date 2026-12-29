@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `--json-v2` works with `--remote`: one checked v2 report per host, mode 600.
 - 26 lessons in the HTML report: Kubernetes, Proxmox VE and the docker group.
 - macOS (`--json-v2`) and Windows (`-JsonV2`) write the finding v2 report too;
   checks that could not run have the status `error`.
