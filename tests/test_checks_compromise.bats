@@ -66,6 +66,7 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
 @test "compromise: a clean host is OK" {
     : > "$T/preload"; mkdir -p "$T/proc/1"; ln -s /usr/lib/systemd/systemd "$T/proc/1/exe"; echo systemd > "$T/proc/1/comm"
     : > "$T/proc/modules"
+    ss() { :; }   # the CI image has none, and that is a WARN
     ANZEN_LD_SO_PRELOAD="$T/preload" ANZEN_PROC="$T/proc" run_compromise_check
     ! grep -qE $'^(FAIL|WARN)\t' "$FINDINGS_FILE"
 }

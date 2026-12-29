@@ -260,12 +260,20 @@ custom_conf() {
     local common=(--config="$WORK/c.conf" --check=site_a --check=site_b --check=path_check --no-color)
     run "$ANZEN_DIR/anzen.sh" "${common[@]}" --json --output="$WORK/v1.json"
     local out1; out1=$(grep -E '^\[' <<< "$output")
-    run "$ANZEN_DIR/anzen.sh" "${common[@]}" --json --json-v2 --output="$WORK/both.json"
+    # Log the temp files of this run only: other tests share /tmp
+    local real; real=$(command -v mktemp); mkdir -p "$WORK/bin"
+    printf '#!/bin/sh\nf=$("%s" "$@") || exit 1\necho "$f" >> "%s"\necho "$f"\n' "$real" "$WORK/made" > "$WORK/bin/mktemp"
+    chmod +x "$WORK/bin/mktemp"
+    PATH="$WORK/bin:$PATH" run "$ANZEN_DIR/anzen.sh" "${common[@]}" --json --json-v2 --output="$WORK/both.json"
     [ "$status" -eq 1 ]
     [ "$(grep -E '^\[' <<< "$output")" = "$out1" ]
     diff <(grep -vE '"(date|durations)"' "$WORK/v1.json") <(grep -vE '"(date|durations)"' "$WORK/both.json")
     valid "$WORK/both.v2.json"
-    [ -z "$(find /tmp -maxdepth 1 -name 'anzen_findings.*' -newer "$WORK/c.conf")" ]
+    grep -q '/anzen_findings\.' "$WORK/made"
+    local made
+    while IFS= read -r made; do
+        [ ! -e "$made" ] && [ ! -e "$made.meta" ] && [ ! -e "$made.tmp" ] || { echo "left behind: $made"; false; }
+    done < "$WORK/made"
 }
 
 @test "default v2 file name is not read as a v1 report" {
