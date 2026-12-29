@@ -50,3 +50,13 @@ r	"batch" 	"cronjobs" "cronjobs/status" "jobs" "jobs/status" 	"get" "list" "watc
 r	"extensions" 	"daemonsets" "daemonsets/status" "deployments" "deployments/scale" "deployments/status" "ingresses" "ingresses/status" "networkpolicies" "replicasets" "replicasets/scale" "replicasets/status" "replicationcontrollers/scale" 	"get" "list" "watch" 	
 r	"policy" 	"poddisruptionbudgets" "poddisruptionbudgets/status" 	"get" "list" "watch" 	
 r	"networking.k8s.io" 	"ingresses" "ingresses/status" "networkpolicies" 	"get" "list" "watch" 	
+R	ClusterRole		"debugger"
+r	"" 	"pods/ephemeralcontainers" 	"patch" 	
+R	ClusterRole		"empty-name"
+r	"" 	"secrets" 	"list" 	any
+R	ClusterRole		"patcher"
+r	"" 	"pods" 	"patch" 	
+R	ClusterRole		"real-name"
+r	"" 	"secrets" 	"get" "list" "watch" 	named
+R	ClusterRole		"status"
+r	"" 	"pods/status" 	"patch" 	

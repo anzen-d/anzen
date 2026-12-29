@@ -5,8 +5,10 @@
 # shellcheck disable=SC2034  # "seen" is read by _k8s_none and _k8s_scanned in k8s.sh
 
 # One line per container; the same for all three lists of a pod
-_K8S_TPL_CONTAINER='{{"\t"}}{{printf "%q" .image}}{{"\t"}}{{with .securityContext}}{{.privileged}}{{"\t"}}{{.allowPrivilegeEscalation}}{{"\t"}}{{.runAsNonRoot}}{{"\t"}}{{.runAsUser}}{{"\t"}}{{with .seccompProfile}}{{.type}}{{end}}{{"\t"}}{{with .capabilities}}{{range .add}}{{printf "%q" .}} {{end}}{{end}}{{else}}{{"\t\t\t\t\t"}}{{end}}{{"\t"}}{{with .resources}}{{with .limits}}{{.memory}}{{end}}{{end}}{{"\n"}}'
-_K8S_TPL_PODS='{{range .items}}P{{"\t"}}{{.metadata.namespace}}{{"\t"}}{{.metadata.name}}{{"\t"}}{{range .metadata.ownerReferences}}{{if .controller}}{{printf "%q" .kind}}/{{printf "%q" .name}}{{end}}{{end}}{{"\t"}}{{with .metadata.labels}}{{with index . "pod-template-hash"}}{{.}}{{end}}{{end}}{{"\t"}}{{.spec.hostNetwork}}{{"\t"}}{{.spec.hostPID}}{{"\t"}}{{.spec.hostIPC}}{{"\t"}}{{with .spec.resources}}{{with .limits}}{{.memory}}{{end}}{{end}}{{"\t"}}{{with .spec.securityContext}}{{.runAsNonRoot}}{{"\t"}}{{.runAsUser}}{{"\t"}}{{with .seccompProfile}}{{.type}}{{end}}{{end}}{{"\n"}}{{range .spec.containers}}C'$_K8S_TPL_CONTAINER'{{end}}{{range .spec.initContainers}}I'$_K8S_TPL_CONTAINER'{{end}}{{range .spec.ephemeralContainers}}E'$_K8S_TPL_CONTAINER'{{end}}{{range .spec.volumes}}{{with .hostPath}}V{{"\t"}}{{printf "%q" .path}}{{"\n"}}{{end}}{{end}}{{end}}'
+_K8S_TPL_CONTAINER='{{"\t"}}{{printf "%q" .image}}{{"\t"}}{{with .securityContext}}{{.privileged}}{{"\t"}}{{.allowPrivilegeEscalation}}{{"\t"}}{{.runAsNonRoot}}{{"\t"}}{{.runAsUser}}{{"\t"}}{{with .seccompProfile}}{{.type}}{{end}}{{"\t"}}{{with .capabilities}}{{range .add}}{{printf "%q" .}} {{end}}{{end}}{{else}}{{"\t\t\t\t\t"}}{{end}}{{"\t"}}{{with .resources}}{{with .limits}}{{.memory}}{{end}}{{end}}{{"\t"}}{{range .envFrom}}{{with .secretRef}}{{printf "%q" .name}} {{end}}{{end}}'
+# Secrets in "env" of the normal containers have an older check in k8s.sh
+_K8S_TPL_ENV='{{range .env}}{{with .valueFrom}}{{with .secretKeyRef}}{{printf "%q" .name}} {{end}}{{end}}{{end}}'
+_K8S_TPL_PODS='{{range .items}}P{{"\t"}}{{.metadata.namespace}}{{"\t"}}{{.metadata.name}}{{"\t"}}{{range .metadata.ownerReferences}}{{if .controller}}{{printf "%q" .kind}}/{{printf "%q" .name}}{{end}}{{end}}{{"\t"}}{{with .metadata.labels}}{{with index . "rollouts-pod-template-hash"}}R:{{.}}{{else}}{{with index . "pod-template-hash"}}{{.}}{{end}}{{end}}{{end}}{{"\t"}}{{.spec.hostNetwork}}{{"\t"}}{{.spec.hostPID}}{{"\t"}}{{.spec.hostIPC}}{{"\t"}}{{with .spec.resources}}{{with .limits}}{{.memory}}{{end}}{{end}}{{"\t"}}{{with .spec.securityContext}}{{.runAsNonRoot}}{{"\t"}}{{.runAsUser}}{{"\t"}}{{with .seccompProfile}}{{.type}}{{end}}{{end}}{{"\n"}}{{range .spec.containers}}C'$_K8S_TPL_CONTAINER'{{"\n"}}{{end}}{{range .spec.initContainers}}I'$_K8S_TPL_CONTAINER$_K8S_TPL_ENV'{{"\n"}}{{end}}{{range .spec.ephemeralContainers}}E'$_K8S_TPL_CONTAINER$_K8S_TPL_ENV'{{"\n"}}{{end}}{{range .spec.volumes}}{{with .hostPath}}V{{"\t"}}{{printf "%q" .path}}{{"\n"}}{{end}}{{end}}{{end}}'
 
 # _k8s_pod_scan — pod records on stdin; 200 replicas give one line, because the
 # name is the workload that owns the pod:
@@ -23,15 +25,15 @@ _k8s_pod_scan() {
         $1 == "" { next }
         { for (i = 1; i <= NF; i++) if ($i == "<no value>") $i = "" }
         $1 == "P" {
-            ns = $2; pod = $3; hash = $5
+            ns = $2; pod = $3; hash = $5; rollout = sub(/^R:/, "", hash)
             i = index($4, "\"/\"")
             kind = unq(substr($4, 1, i)); name = unq(substr($4, i + 2))
-            # ReplicaSet of a Deployment: its name ends with the template hash.
+            # ReplicaSet of a Deployment or an Argo Rollout: its name ends with the template hash.
             # Job of a CronJob: ends with the scheduled minute.
             # Static pod: "etcd-NODE", owned by the node
             if (kind == "ReplicaSet" && hash != "" && length(name) > length(hash) + 1 && \
                 substr(name, length(name) - length(hash)) == "-" hash) {
-                kind = "Deployment"; name = substr(name, 1, length(name) - length(hash) - 1)
+                kind = rollout ? "Rollout" : "Deployment"; name = substr(name, 1, length(name) - length(hash) - 1)
             } else if (kind == "Job" && name ~ /-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]$/) {
                 kind = "CronJob"; name = substr(name, 1, length(name) - 9)
             } else if (kind == "Node") {
@@ -75,6 +77,8 @@ _k8s_pod_scan() {
                 if (cap ~ /^(ALL|SYS_ADMIN|SYS_MODULE|SYS_PTRACE|SYS_RAWIO|SYS_BOOT|NET_ADMIN|DAC_READ_SEARCH|BPF|PERFMON|MAC_ADMIN|MAC_OVERRIDE|SYSLOG)$/) add("capability_dangerous", cap)
                 else if (cap != "NET_BIND_SERVICE" && cap != "") add("capability", cap)
             }
+            c = split($10, names, " ")
+            for (i = 1; i <= c; i++) add("secrets_in_env", unq(names[i]))
             # An ephemeral container cannot have limits
             if ($1 != "E" && $9 == "" && memory == "") add("memory_limit", "")
             if (index(image, "@sha256:")) next
@@ -107,12 +111,14 @@ _k8s_pod_checks() {
         case "$kind" in
             # Reported per pod by the older checks
             privileged|host_network|host_pid) continue ;;
-            host_ipc|runtime_socket|host_path_sensitive|host_path|capability_dangerous|capability)
+            host_ipc|runtime_socket|host_path_sensitive|host_path|capability_dangerous|capability|secrets_in_env)
                 _k8s_f "k8s.pods.$kind" k8s.workload "$ns/$workload"
                 f_evidence api "kubectl get pods" "${values:-hostIPC: true}" ;;
             *)
-                grouped["$kind $ns"]+="${grouped["$kind $ns"]:+, }$workload"
                 count["$kind $ns"]=$(( ${count["$kind $ns"]:-0} + 1 ))
+                # A remedy over 128 KB does not fit into one variable of awk
+                [ "${count["$kind $ns"]}" -gt 50 ] ||
+                    grouped["$kind $ns"]+="${grouped["$kind $ns"]:+, }$workload"
                 continue ;;
         esac
         case "$kind" in
@@ -126,6 +132,8 @@ _k8s_pod_checks() {
                 remedy "# Use a PersistentVolumeClaim, configMap or emptyDir instead of hostPath" ;;
             capability_dangerous) fail "[k8s] $ns/$workload adds dangerous capabilities: $values"
                 remedy "# Remove them from securityContext.capabilities.add" ;;
+            secrets_in_env) warn "[k8s] $ns/$workload has secrets as env vars (envFrom, or in an init container): $values"
+                remedy "# Mount the secrets as volumes instead of env vars" ;;
             capability) warn "[k8s] $ns/$workload adds capabilities: $values"
                 remedy "# Drop ALL and add only what the program needs" ;;
         esac
@@ -137,6 +145,7 @@ _k8s_pod_checks() {
     while IFS= read -r text; do
         [ -n "$text" ] || continue
         kind=${text%% *} ns=${text#* }
+        [ "${count[$text]}" -le 50 ] || grouped[$text]+=" and $(( ${count[$text]} - 50 )) more"
         _k8s_f "k8s.pods.$kind" k8s.namespace "$ns"
         f_evidence api "kubectl get pods" "${grouped[$text]}"
         values="(${count[$text]} workloads)"
@@ -164,6 +173,7 @@ _k8s_pod_checks() {
         info "[k8s] kube-system workloads with access to the host, compare them with your installation: $text"
     fi
 
+    $_K8S_ENV_OK && _k8s_none pods secrets_in_env "No secrets exposed as environment variables"
     _k8s_none pods host_ipc "No workloads using hostIPC (outside kube-system)"
     _k8s_none pods runtime_socket "No workload can reach the container runtime socket (outside kube-system)"
     _k8s_none pods host_path_sensitive "No sensitive host paths mounted (outside kube-system)"

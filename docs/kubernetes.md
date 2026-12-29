@@ -72,10 +72,12 @@ settings are not read.
 | `k8s.rbac.admin_subject` | Subjects added to a built-in `cluster-admin` binding | 5.1.1 |
 | `k8s.rbac.full` | Roles with wildcard groups, resources and verbs | 5.1.3 |
 | `k8s.rbac.wildcard` | Roles with a wildcard for resources or verbs | 5.1.3 |
-| `k8s.rbac.secrets` | Roles that read secrets, unless limited with `resourceNames` | 5.1.2 |
+| `k8s.rbac.secrets` | Roles that read secrets, unless limited with `resourceNames`. An empty name is no limit: it allows listing them all | 5.1.2 |
 | `k8s.rbac.escalate` | Roles with `escalate`, `bind` or `impersonate` | 5.1.8 |
 | `k8s.rbac.pods` | Roles that create pods, or create or change a Deployment, Job or another workload | 5.1.4 |
 | `k8s.rbac.exec` | Roles with `pods/exec` or `pods/attach` | - |
+| `k8s.rbac.change` | Roles that update or patch pods or `pods/ephemeralcontainers`: another image or a debug container in a running pod | - |
+| `k8s.rbac.broad` | `admin`, `edit` or `system:kubelet-api-admin` for the whole cluster, `cluster-admin` in any RoleBinding, `admin` or `edit` in `kube-system` | - |
 | `k8s.rbac.changed` | Built-in roles with one of these rights that is not in the defaults | - |
 | `k8s.rbac.borrowed` | Built-in system roles bound to anything but their own component | - |
 | `k8s.rbac.anonymous`, `.authenticated`, `.all_sa` | Rights for `system:anonymous` and `system:unauthenticated`, for every login, for all service accounts | - |
@@ -99,7 +101,7 @@ similar roles outside this table.
 ### Pods
 
 One finding per workload (Deployment, DaemonSet, CronJob...), not per replica.
-Settings that many workloads miss are one finding per namespace; the names are
+Settings that many workloads miss are one finding per namespace; the first 50 names are
 in the remedy. The checks marked * are older and report each pod.
 
 | Check ID | What is reported | CIS |
@@ -114,7 +116,7 @@ in the remedy. The checks marked * are older and report each pod.
 | `k8s.pods.seccomp` | No seccomp profile, or `Unconfined` | 5.6.2 |
 | `k8s.pods.memory_limit` | No memory limit. CPU limits are not asked for: a missing one slows neighbours, it does not kill them | - |
 | `k8s.pods.image_latest`, `.image_digest` | Images with `latest` or no tag; images without a digest (INFO) | - |
-| `k8s.pods.secrets_in_env` * | Secrets in environment variables | 5.4.1 |
+| `k8s.pods.secrets_in_env` * | Secrets in environment variables. `envFrom` and init containers are reported per workload | 5.4.1 |
 | `k8s.namespaces.pod_security` | Namespaces without a Pod Security Standard label | 5.2.1 |
 
 **kube-system.** The network, storage and proxy parts of a cluster run there
@@ -131,10 +133,10 @@ setting is not visible here, and the pods are still reported.
 
 | Check ID | What is reported | CIS |
 |----------|------------------|-----|
-| `k8s.network.exposed_service` | Services of type NodePort or LoadBalancer; INFO when `loadBalancerSourceRanges` limits the sources | - |
+| `k8s.network.exposed_service` | Services of type NodePort or LoadBalancer; INFO when `loadBalancerSourceRanges` limits the sources and there are no node ports: kube-proxy does not apply the ranges to node ports. A range wider than /8 (IPv6: /7) is no limit | - |
 | `k8s.network.ingress_tls` | Ingresses without `spec.tls` | - |
 | `k8s.namespaces.network_policy` | Namespaces without any NetworkPolicy | 5.3.2 |
-| `k8s.network.default_deny_ingress`, `.default_deny_egress` | Namespaces with policies, but none that covers all pods, or with one that allows everything | 5.3.2 |
+| `k8s.network.default_deny_ingress`, `.default_deny_egress` | Namespaces with policies, but none that covers all pods, or with one that allows any address or every namespace on all ports. A rule for some ports, such as DNS, is accepted | 5.3.2 |
 
 Not seen: Gateway API routes, policies of Calico or Cilium in their own
 formats, and whether the network plugin enforces policies (CIS 5.3.1).
@@ -155,6 +157,9 @@ benchmark. Every pod of a component must pass.
 Managed clusters and k3s do not show these pods. That is an INFO line with the
 status `not_applicable` in the v2 report, never an OK: use the benchmark of the
 provider or run kube-bench on the node. Encryption at rest is a WARN there, with
-the status `manual`. Settings in a configuration file
-(etcd `--config-file`, scheduler `--config`) or in environment variables are not
-read, and count as missing.
+the status `manual`.
+
+Flags are read as the programs read them: `_` is `-`, a repeated list is joined,
+etcd takes one dash. When a pod does not show its flags (a script, `$(VARIABLE)`,
+etcd `--config-file`), or takes one setting from a file or an `ETCD_` variable,
+the line is INFO with the status `manual`.
