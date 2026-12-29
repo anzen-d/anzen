@@ -5,7 +5,12 @@
 
 _lxd_checks() {
     local containers
-    containers=$(lxc list --format csv -c ns 2>/dev/null | grep "RUNNING" | cut -d, -f1)
+    if ! containers=$(lxc list --format csv -c ns 2>/dev/null); then
+        f_status error
+        warn "[lxd] Could not list the containers: lxc list failed"
+        return
+    fi
+    containers=$(grep "RUNNING" <<< "$containers" | cut -d, -f1)
     [ -z "$containers" ] && { info "[lxd] No running containers"; return; }
 
     while IFS= read -r cname; do
@@ -14,12 +19,16 @@ _lxd_checks() {
         local priv
         priv=$(lxc config get "$cname" security.privileged 2>/dev/null)
         [ "$priv" = "true" ] && {
+            f_resource container "$cname"
+            f_evidence command "lxc config get $cname security.privileged" "$priv"
             fail "[lxd] Privileged container: $cname"
             remedy "lxc config set $(_q "$cname") security.privileged false"; }
 
         local nesting
         nesting=$(lxc config get "$cname" security.nesting 2>/dev/null)
         [ "$nesting" = "true" ] && {
+            f_resource container "$cname"
+            f_evidence command "lxc config get $cname security.nesting" "$nesting"
             warn "[lxd] Nesting enabled: $cname"
             remedy "lxc config set $(_q "$cname") security.nesting false"; }
 
@@ -38,15 +47,29 @@ _lxc_checks() {
     for cname in $containers; do
         local cfg="/var/lib/lxc/$cname/config"
         if [ -f "$cfg" ]; then
-            grep -q "lxc.apparmor.profile\|lxc.aa_profile" "$cfg" 2>/dev/null \
-                && ok "[lxc] AppArmor profile set: $cname" \
-                || { warn "[lxc] No AppArmor profile: $cname"
-                     remedy "# Add 'lxc.apparmor.profile = generated' to $cfg"; }
+            if grep -q "lxc.apparmor.profile\|lxc.aa_profile" "$cfg" 2>/dev/null; then
+                f_resource container "$cname"
+                f_evidence file "$cfg" "lxc.apparmor.profile is set"
+                ok "[lxc] AppArmor profile set: $cname"
+            else
+                f_resource container "$cname"
+                [ -r "$cfg" ] || f_status error
+                f_evidence file "$cfg" "lxc.apparmor.profile not found"
+                warn "[lxc] No AppArmor profile: $cname"
+                remedy "# Add 'lxc.apparmor.profile = generated' to $cfg"
+            fi
 
-            grep -q "lxc.idmap\|lxc.id_map" "$cfg" 2>/dev/null \
-                && ok "[lxc] UID/GID mapping configured: $cname" \
-                || { warn "[lxc] No UID/GID mapping (unprivileged): $cname"
-                     remedy "# Add lxc.idmap lines to $cfg for unprivileged containers"; }
+            if grep -q "lxc.idmap\|lxc.id_map" "$cfg" 2>/dev/null; then
+                f_resource container "$cname"
+                f_evidence file "$cfg" "lxc.idmap is set"
+                ok "[lxc] UID/GID mapping configured: $cname"
+            else
+                f_resource container "$cname"
+                [ -r "$cfg" ] || f_status error
+                f_evidence file "$cfg" "lxc.idmap not found"
+                warn "[lxc] No UID/GID mapping (unprivileged): $cname"
+                remedy "# Add lxc.idmap lines to $cfg for unprivileged containers"
+            fi
         fi
     done
 }

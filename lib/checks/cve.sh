@@ -7,8 +7,10 @@
 # CVEs in the CISA Known Exploited Vulnerabilities catalog (KEV_CHECK) are a
 # FAIL at any severity, fix or no fix: they are being exploited right now.
 
-# Tab-separated rows: target, package, installed, fixed, severity, CVE, published
-_CVE_TEMPLATE='{{range .}}{{$t:=.Target}}{{range .Vulnerabilities}}{{$t}}{{"\t"}}{{.PkgName}}{{"\t"}}{{.InstalledVersion}}{{"\t"}}{{.FixedVersion}}{{"\t"}}{{.Severity}}{{"\t"}}{{.VulnerabilityID}}{{"\t"}}{{.PublishedDate}}{{"\n"}}{{end}}{{end}}'
+# Tab-separated rows: target, package, installed, fixed, severity, CVE, published,
+# CVSS as JSON. toJson, not .V40Score: a field an older trivy does not have
+# would make the whole scan fail
+_CVE_TEMPLATE='{{range .}}{{$t:=.Target}}{{range .Vulnerabilities}}{{$t}}{{"\t"}}{{.PkgName}}{{"\t"}}{{.InstalledVersion}}{{"\t"}}{{.FixedVersion}}{{"\t"}}{{.Severity}}{{"\t"}}{{.VulnerabilityID}}{{"\t"}}{{.PublishedDate}}{{"\t"}}{{toJson .CVSS}}{{"\n"}}{{end}}{{end}}'
 
 # With the KEV list loaded, trivy reports every severity, fixed or not, and
 # _cve_report applies CVE_SEVERITY / CVE_IGNORE_UNFIXED to non-KEV CVEs only
@@ -67,20 +69,56 @@ _kev_load() {
 # _cve_report WHERE REMEDY_FMT [image] — read trivy rows on stdin, emit one finding
 # per package+version: counts, up to three CVE IDs (exploited ones first) and
 # the fixed version; CVEs published in the last CVE_NEW_DAYS as one INFO line.
-# Sets _CVE_N to the number of findings
+# Sets _CVE_N to the number of findings.
+# CVSS: one CVE can have scores from several sources. Used is the first that
+# exists, in this order: version 3.x, 4.0, 2.0, and within a version NVD, the
+# GitHub advisory (ghsa), Red Hat, any other. Version 3 comes first because
+# most CVEs have it, so findings stay comparable. A finding carries the highest
+# score of its CVEs, and none when trivy has no score
 _CVE_N=0
 _cve_report() {
-    local where=$1 remedy_fmt=$2 in_image=${3:-} level pkg msg fix cutoff
+    local where=$1 remedy_fmt=$2 in_image=${3:-} level pkg msg cvss seen fix cutoff
     _CVE_N=0
     cutoff=$(date -u -d "@$(( $(date +%s) - ${CVE_NEW_DAYS:-7} * 86400 ))" +%F 2>/dev/null)
-    while IFS=$'\t' read -r level pkg msg fix; do
+    while IFS=$'\t' read -r level pkg msg cvss seen fix; do
         if [ "$level" = "NEW" ]; then info "$msg"; continue; fi
+        if [ -n "$in_image" ]; then
+            f_resource image "${where% \[*}"
+            f_evidence command "trivy image ${where% \[*}" "$seen"
+        else
+            f_resource package "$pkg"
+            f_evidence command "trivy rootfs /" "$seen"
+        fi
+        # shellcheck disable=SC2086  # "VERSION SCORE VECTOR"
+        [ "$cvss" = "-" ] || f_cvss $cvss
         if [ "$level" = "FAIL" ]; then fail "$msg"; else warn "$msg"; fi
         # shellcheck disable=SC2059  # the format is ours, %s is the package
         remedy "$(printf "$remedy_fmt" "$pkg")${fix:+  # fixed in $fix}"
         _CVE_N=$((_CVE_N + 1))
     done < <(awk -F'\t' -v where="$where" -v in_image="$in_image" -v sevs=",${CVE_SEVERITY:-CRITICAL,HIGH}," \
                  -v unfixed="${CVE_IGNORE_UNFIXED:-true}" -v cutoff="$cutoff" -v newdays="${CVE_NEW_DAYS:-7}" '
+        # cvss(JSON) — sets cver, cscore, cvec, csrc; returns 0 without a score
+        function cvss(j,   vi, si, obj, s, v, name, rest, got, ver) {
+            split("V3 V40 V2", vers, " "); split("nvd ghsa redhat", srcs, " ")
+            for (vi = 1; vi <= 3; vi++) for (si = 1; si <= 4; si++) {
+                rest = j
+                while (match(rest, /"[^"]+":[{][^}]*[}]/)) {
+                    obj = substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH)
+                    name = obj; sub(/^"/, "", name); sub(/".*/, "", name)
+                    if (si < 4 && name != srcs[si]) continue
+                    ver = vers[vi]
+                    if (!match(obj, "\"" ver "Score\":[0-9.]+")) continue
+                    s = substr(obj, RSTART + length(ver) + 8, RLENGTH - length(ver) - 8)
+                    if (!match(obj, "\"" ver "Vector\":\"[A-Za-z0-9:/.]+\"")) continue
+                    v = substr(obj, RSTART + length(ver) + 10, RLENGTH - length(ver) - 11)
+                    cver = (ver == "V2") ? "2.0" : substr(v, 6, 3)
+                    if (ver != "V2" && v !~ /^CVSS:(3[.][01]|4[.]0)\//) continue
+                    cscore = s; cvec = v; csrc = name
+                    return 1
+                }
+            }
+            return 0
+        }
         FILENAME == ARGV[1] { kev[$1] = 1; due[$1] = $3; rw[$1] = ($4 == "Known"); next }
         {
             # Containers run on the host kernel: kernel packages in an image
@@ -98,6 +136,10 @@ _cve_report() {
             if ((k, $6) in cve) next
             cve[k, $6] = 1
             nsev[k, $5]++; cnt[k]++
+            if (cnt[k] <= 20) all[k] = all[k] (all[k] == "" ? "" : " ") $6
+            if (cvss($8) && (!(k in top) || cscore + 0 > top[k] + 0)) {
+                top[k] = cscore; topv[k] = cver " " cscore " " cvec; topw[k] = $6 " " cscore " from " csrc
+            }
             if ($6 in kev) {
                 nkev[k]++; kids[k] = kids[k] (kids[k] == "" ? "" : " ") $6
                 if (kdue[k] == "" || due[$6] < kdue[k]) kdue[k] = due[$6]
@@ -119,11 +161,14 @@ _cve_report() {
                 expl = ""
                 if (nkev[k]) expl = "ACTIVELY EXPLOITED " kids[k] " (CISA KEV, due " kdue[k] (krw[k] ? ", used by ransomware" : "") ") — "
                 fx = fixed[k]; sub(/,.*/, "", fx)
-                printf "%s\t%s\t%s %s in %s%s: %s%s%s\t%s\n", (nsev[k, "CRITICAL"] || nkev[k] ? "FAIL" : "WARN"), p[1], \
-                    p[1], p[2], where, (p[3] == "" ? "" : " " p[3]), expl, sev, (list == "" ? "" : " — " list), fx
+                seenv = p[1] " " p[2] ": " all[k] (cnt[k] > 20 ? " +" (cnt[k] - 20) " more" : "") (k in top ? "; highest CVSS: " topw[k] : "")
+                # Fields that can be empty would collapse in read: fix is last
+                printf "%s\t%s\t%s %s in %s%s: %s%s%s\t%s\t%s\t%s\n", (nsev[k, "CRITICAL"] || nkev[k] ? "FAIL" : "WARN"), p[1], \
+                    p[1], p[2], where, (p[3] == "" ? "" : " " p[3]), expl, sev, (list == "" ? "" : " — " list), \
+                    (k in top ? topv[k] : "-"), seenv, fx
             }
             # "-", not an empty field: read with IFS=tab collapses empty fields
-            if (nnew) printf "NEW\t-\tPublished in the last %d days (%d): %s\t\n", newdays, nnew, newlist
+            if (nnew) printf "NEW\t-\tPublished in the last %d days (%d): %s\t-\t-\t\n", newdays, nnew, newlist
         }' "${_KEV_FILE:-/dev/null}" -)
 }
 
@@ -247,6 +292,8 @@ _cve_scan_all() {
     # shellcheck disable=SC2064  # expand now: rows is local
     trap "rm -f '$rows'" RETURN
     if ! _cve_scan rootfs / "$rows"; then
+        f_status error
+        f_evidence command "trivy rootfs /" "${_CVE_ERR:-exit status not 0}"
         warn "Host CVE scan failed: ${_CVE_ERR:-trivy exited non-zero}"
     else
         local upg
@@ -269,19 +316,27 @@ _cve_scan_all() {
     [ -z "$rt" ] && return 0
 
     section "Vulnerabilities (containers)"
+    local running
+    if ! running=$("$rt" ps --format '{{.Image}}\t{{.Names}}' 2>/dev/null); then
+        f_status error
+        warn "Could not list the running containers: $rt ps failed — no image was scanned"
+        return 0
+    fi
     # One scan per running image; each finding names the containers using it
     local image names clean=0 scanned=0
     while IFS=$'\t' read -r image names; do
         scanned=$((scanned + 1))
         if ! _cve_scan image "$image" "$rows"; then
+            f_resource image "$image"
+            f_status error
+            f_evidence command "trivy image $image" "${_CVE_ERR:-exit status not 0}"
             warn "CVE scan failed for $image: ${_CVE_ERR:-trivy exited non-zero}"
         else
             local _qi; _qi=$(_q "$image")
             _cve_report "$image [$names]" "$rt pull ${_qi//%/%%}  # then recreate ${names//%/%%}; %s" image < "$rows"
             [ "$_CVE_N" -eq 0 ] && clean=$((clean + 1))
         fi
-    done < <("$rt" ps --format '{{.Image}}\t{{.Names}}' 2>/dev/null \
-             | awk -F'\t' '{ if (!($1 in n)) order[++c] = $1; n[$1] = (n[$1] ? n[$1] "," : "") $2 }
-                           END { for (i = 1; i <= c; i++) print order[i] "\t" n[order[i]] }')
+    done < <(awk -F'\t' 'NF { if (!($1 in n)) order[++c] = $1; n[$1] = (n[$1] ? n[$1] "," : "") $2 }
+                           END { for (i = 1; i <= c; i++) print order[i] "\t" n[order[i]] }' <<< "$running")
     info "$scanned running image(s) scanned, $clean without ${CVE_SEVERITY:-CRITICAL,HIGH} CVEs that have a fix"
 }

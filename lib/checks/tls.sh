@@ -12,6 +12,8 @@ _tls_weak_cert() {
     if echo "$text" | grep -q "Public Key Algorithm: rsaEncryption"; then
         bits=$(echo "$text" | grep -oE "Public-Key: \(([0-9]+) bit\)" | grep -oE "[0-9]+" | head -1)
         if [ -n "$bits" ] && [ "$bits" -lt 2048 ]; then
+            f_resource certificate "$label"
+            f_evidence command "openssl x509 -text" "Public-Key: ($bits bit)"
             fail "TLS certificate with a ${bits}-bit RSA key: $label"
             remedy "# reissue $label with an RSA 2048+ or ECDSA P-256 key"
         fi
@@ -20,6 +22,8 @@ _tls_weak_cert() {
     subj=$(echo "$text" | sed -n 's/^subject=//p')
     iss=$(echo "$text" | sed -n 's/^issuer=//p')
     if [ "$subj" != "$iss" ] && echo "$sig" | grep -qiE "^(sha1|md5)"; then
+        f_resource certificate "$label"
+        f_evidence command "openssl x509 -text" "Signature Algorithm: $sig"
         warn "TLS certificate signed with $sig: $label"
         remedy "# reissue $label: SHA-1 signatures are rejected by current clients"
     fi
@@ -27,6 +31,8 @@ _tls_weak_cert() {
     # certificate without a SAN fails name checks. CA certificates have none
     if [ "$subj" != "$iss" ] && ! echo "$text" | grep -q "CA:TRUE" && \
        ! echo "$text" | grep -q "X509v3 Subject Alternative Name"; then
+        f_resource certificate "$label"
+        f_evidence command "openssl x509 -text" "subject=$subj, no X509v3 Subject Alternative Name"
         warn "TLS certificate without a Subject Alternative Name: $label"
         remedy "# reissue $label with the host names in subjectAltName (clients ignore the CN)"
     fi
@@ -78,15 +84,23 @@ run_tls_check() {
         _tls_weak_cert "$cert" < "$cert"
 
         if [ "$days_left" -le 0 ]; then
+            f_resource certificate "$cert"
+            f_evidence command "openssl x509 -enddate" "notAfter=$expiry"
             fail "Certificate EXPIRED: $cert ($subject)"
             remedy "certbot renew --force-renewal  # or replace cert at $cert"
         elif [ "$days_left" -le "$fail_days" ]; then
+            f_resource certificate "$cert"
+            f_evidence command "openssl x509 -enddate" "notAfter=$expiry"
             fail "Certificate expires in ${days_left}d: $cert ($subject)"
             remedy "certbot renew  # expires in ${days_left} days: $cert"
         elif [ "$days_left" -le "$warn_days" ]; then
+            f_resource certificate "$cert"
+            f_evidence command "openssl x509 -enddate" "notAfter=$expiry"
             warn "Certificate expires in ${days_left}d: $cert ($subject)"
             remedy "certbot renew  # expires in ${days_left} days: $cert"
         else
+            f_resource certificate "$cert"
+            f_evidence command "openssl x509 -enddate" "notAfter=$expiry"
             ok "Certificate valid ${days_left}d: $(basename "$cert")"
         fi
         checked=$((checked+1))
@@ -109,15 +123,23 @@ run_tls_check() {
         local days_left=$(( (expiry_epoch - now_epoch) / 86400 ))
 
         if [ "$days_left" -le 0 ]; then
+            f_resource service "$port/tcp"
+            f_evidence network "127.0.0.1:$port" "notAfter=$expiry"
             fail "TLS cert EXPIRED on port $port"
             remedy "certbot renew --force-renewal  # port $port cert expired"
         elif [ "$days_left" -le "$fail_days" ]; then
+            f_resource service "$port/tcp"
+            f_evidence network "127.0.0.1:$port" "notAfter=$expiry"
             fail "TLS cert on port $port expires in ${days_left}d"
             remedy "certbot renew  # port $port cert expires in ${days_left} days"
         elif [ "$days_left" -le "$warn_days" ]; then
+            f_resource service "$port/tcp"
+            f_evidence network "127.0.0.1:$port" "notAfter=$expiry"
             warn "TLS cert on port $port expires in ${days_left}d"
             remedy "certbot renew"
         else
+            f_resource service "$port/tcp"
+            f_evidence network "127.0.0.1:$port" "notAfter=$expiry"
             ok "TLS cert on port $port valid ${days_left}d"
         fi
         checked=$((checked+1))
@@ -129,6 +151,8 @@ run_tls_check() {
         tls1_ok=$(echo Q | openssl s_client -connect "127.0.0.1:$port" \
             -tls1 2>&1 | grep "Cipher is" | grep -vc "(NONE)" || true)
         if [ "${tls1_ok:-0}" -gt 0 ]; then
+            f_resource service "$port/tcp"
+            f_evidence network "127.0.0.1:$port" "handshake with TLS 1.0 completed"
             fail "TLSv1.0 accepted on port $port (deprecated)"
             remedy "# Disable TLSv1.0/1.1 in your server config (nginx: ssl_protocols TLSv1.2 TLSv1.3)"
         fi

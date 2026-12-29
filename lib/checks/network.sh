@@ -27,6 +27,9 @@ _fw_ssh_port() {
     echo "$p"
 }
 
+# _net_listeners PORT — the addresses PORT listens on, as evidence
+_net_listeners() { echo "listening on $(_svc_listen_addrs "$1" | tr '\n' ' ')"; }
+
 run_network_check() {
     section "Firewall"
 
@@ -35,10 +38,14 @@ run_network_check() {
 
     if command -v ufw &>/dev/null; then
         UFW_STATUS=$(_priv ufw status 2>/dev/null | head -1)
-        if echo "$UFW_STATUS" | grep -q "active"; then
+        # -w: "inactive" contains "active"
+        if echo "$UFW_STATUS" | grep -qw "active"; then
+            f_evidence command "ufw status" "$UFW_STATUS"
             ok "UFW firewall is active"
             fw_active=true
         else
+            if [ -n "$UFW_STATUS" ]; then f_evidence command "ufw status" "$UFW_STATUS"
+            else f_status error; f_evidence command "ufw status" "no answer"; fi
             fail "UFW installed but INACTIVE"
             remedy "ufw allow $ssh_port/tcp && ufw enable  # the allow rule keeps SSH reachable"
         fi
@@ -46,9 +53,11 @@ run_network_check() {
 
     if command -v firewall-cmd &>/dev/null; then
         if systemctl is-active --quiet firewalld 2>/dev/null; then
+            f_evidence command "systemctl is-active firewalld" "active"
             ok "firewalld is active"
             fw_active=true
         else
+            f_evidence command "systemctl is-active firewalld" "not active"
             warn "firewalld installed but not running"
             remedy "systemctl enable --now firewalld"
         fi
@@ -57,6 +66,7 @@ run_network_check() {
     if command -v nft &>/dev/null; then
         NFT_RULES=$(_priv nft list ruleset 2>/dev/null | grep -c "chain\|rule" || true)
         if [ "$NFT_RULES" -gt 2 ]; then
+            f_evidence command "nft list ruleset" "$NFT_RULES lines with a chain or rule"
             ok "nftables active ($NFT_RULES rules/chains)"
             fw_active=true
         fi
@@ -65,9 +75,11 @@ run_network_check() {
     if ! $fw_active && command -v iptables &>/dev/null; then
         RULES=$(_priv iptables -L INPUT -n 2>/dev/null | grep -c "^ACCEPT\|^DROP\|^REJECT" || true)
         if [ "$((10#$RULES))" -gt 2 ]; then
+            f_evidence command "iptables -L INPUT -n" "$RULES rules"
             ok "iptables INPUT has $RULES rules"
             fw_active=true
         else
+            f_evidence command "iptables -L INPUT -n" "$RULES rules"
             warn "iptables present but INPUT chain appears default-ACCEPT"
             remedy "iptables -A INPUT -i lo -j ACCEPT && iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT && iptables -A INPUT -p tcp --dport $ssh_port -j ACCEPT && iptables -P INPUT DROP  # allow rules first, drop policy last"
         fi
@@ -82,6 +94,7 @@ run_network_check() {
 
     PUBLIC_COUNT=$(ss -tlnp 2>/dev/null | grep "LISTEN" | grep -vE "127\.|::1" | grep -c "." || true)
     if [ "$((10#$PUBLIC_COUNT))" -ge 30 ]; then
+        f_evidence command "ss -tlnp" "$PUBLIC_COUNT listeners not on loopback"
         warn "Large number of public listening ports: $PUBLIC_COUNT"
     else
         info "Public listening ports: $PUBLIC_COUNT"
@@ -93,9 +106,13 @@ run_network_check() {
         if _svc_public_tcp "$port"; then
             # HTTP datastores are recognisable: another app on the port is not one
             if ! _is_risky_service "$port"; then
+                f_resource port "$port/tcp"
+                f_evidence command "ss -tln" "$(_net_listeners "$port")"
                 warn "Port ${port} open publicly (usual $svc port, but another service answers)"
                 continue
             fi
+            f_resource port "$port/tcp"
+            f_evidence command "ss -tln" "$(_net_listeners "$port")"
             fail "High-risk port open publicly: ${port}/$svc"
             remedy "ufw deny $port  # or: systemctl stop ${svc,}"
         fi
@@ -110,6 +127,8 @@ run_network_check() {
              | awk '{print $4}' | sort -t: -k2 -n | uniq)
 
     if _svc_public_tcp 111; then
+        f_resource port "111/tcp"
+        f_evidence command "ss -tln" "$(_net_listeners 111)"
         warn "RPC portmapper (111) exposed — disable if NFS not needed"
         if [ -n "$(findmnt -rn -t nfs,nfs4 -o TARGET 2>/dev/null)" ]; then
             remedy "# NFS is mounted here and NFSv3 needs rpcbind: keep it, and allow port 111 only from the NFS server in the firewall"

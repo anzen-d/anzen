@@ -10,16 +10,22 @@ run_auditd_check() {
         local status
         status=$(systemctl is-active auditd 2>/dev/null || echo "inactive")
         if [ "$status" = "active" ]; then
+            f_evidence command "systemctl is-active auditd" "$status"
             ok "auditd is running"
-            local rule_count
-            rule_count=$(_priv auditctl -l 2>/dev/null | grep -cve "^\s*$\|^No rules\|^-e" || true)
+            local rule_count rules rules_ok=true
+            rules=$(_priv auditctl -l 2>/dev/null) || rules_ok=false
+            rule_count=$(echo "$rules" | grep -cve "^\s*$\|^No rules\|^-e" || true)
             if [ "$((10#$rule_count))" -gt 0 ]; then
+                f_evidence command "auditctl -l" "$rule_count rules"
                 ok "Audit rules loaded: $rule_count"
             else
+                $rules_ok || f_status error
+                f_evidence command "auditctl -l" "$($rules_ok && echo "no rules" || echo "exit status not 0")"
                 warn "auditd running but no rules loaded"
                 remedy "# Install a ruleset: apt-get install -y auditd audispd-plugins, or cp /usr/share/doc/auditd/examples/rules/30-stig.rules /etc/audit/rules.d/"
             fi
         else
+            f_evidence command "systemctl is-active auditd" "$status"
             warn "auditd installed but not running"
             remedy "systemctl enable --now auditd"
         fi
@@ -71,6 +77,7 @@ run_auditd_check() {
         local deny_count
         deny_count=$(grep -cvE "^\s*(#|$)" /etc/hosts.deny 2>/dev/null | tr -d '[:space:]' || true)
         if [ "${deny_count:-0}" -gt 0 ] 2>/dev/null; then
+            f_evidence file /etc/hosts.deny "$deny_count rules"
             ok "/etc/hosts.deny: $deny_count rule(s)"
         else
             warn "/etc/hosts.deny exists but empty — no deny rules"
@@ -96,6 +103,7 @@ run_auditd_check() {
         if [ -n "$rk_log" ]; then
             local last_run
             last_run=$(stat -c "%y" "$rk_log" 2>/dev/null | cut -d. -f1)
+            f_evidence file "$rk_log" "last written $last_run"
             ok "rkhunter installed (last log: $last_run)"
         else
             warn "rkhunter installed but never run"

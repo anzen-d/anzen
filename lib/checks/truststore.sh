@@ -52,8 +52,14 @@ _truststore_scan() {
     hits=$(awk -F'\t' 'NR == FNR { bad[$1] = $0; next } $1 in bad { print bad[$1] }' \
                <(_distrusted_list) - <<< "$fps" | sort -u)
     [ -n "$hits" ] || return 0
-    local _fp sev inc name ref
+    local _fp sev inc name ref label_c
     while IFS=$'\t' read -r _fp sev inc name ref; do
+        case $label in
+            /*)          f_resource file "$label" ;;
+            container\ *) label_c=${label#container }; f_resource container "${label_c%% *}" ;;
+            *)           f_resource trust_store "$label" ;;
+        esac
+        f_evidence file "$label" "certificate SHA-256 $_fp"
         if [ "$sev" = "WARN" ]; then
             warn "Distrusted certificate in $label: $name [$inc]"
         else
