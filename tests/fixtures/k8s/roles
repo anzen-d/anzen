@@ -1,0 +1,23 @@
+R	Role	"kube-public"	"system:controller:bootstrap-signer"
+r	"" 	"configmaps" 	"get" "list" "watch" 	
+r	"" 	"configmaps" 	"update" 	named
+r	"" "events.k8s.io" 	"events" 	"create" "patch" "update" 	
+R	Role	"kube-system"	"extension-apiserver-authentication-reader"
+r	"" 	"configmaps" 	"get" "list" "watch" 	named
+R	Role	"kube-system"	"system::leader-locking-kube-controller-manager"
+r	"" 	"configmaps" 	"watch" 	
+r	"" 	"configmaps" 	"get" "update" 	named
+r	"coordination.k8s.io" 	"leases" 	"create" "get" "list" "update" "watch" 	
+r	"coordination.k8s.io" 	"leasecandidates" 	"create" "get" "list" "update" "watch" 	
+R	Role	"kube-system"	"system::leader-locking-kube-scheduler"
+r	"" 	"configmaps" 	"watch" 	
+r	"" 	"configmaps" 	"get" "update" 	named
+r	"coordination.k8s.io" 	"leases" 	"create" "get" "list" "update" "watch" 	
+r	"coordination.k8s.io" 	"leasecandidates" 	"create" "get" "list" "update" "watch" 	
+R	Role	"kube-system"	"system:controller:bootstrap-signer"
+r	"" 	"secrets" 	"get" "list" "watch" 	
+R	Role	"kube-system"	"system:controller:cloud-provider"
+r	"" 	"configmaps" 	"create" "get" "list" "watch" 	
+R	Role	"kube-system"	"system:controller:token-cleaner"
+r	"" 	"secrets" 	"delete" "get" "list" "watch" 	
+r	"" "events.k8s.io" 	"events" 	"create" "patch" "update" 	

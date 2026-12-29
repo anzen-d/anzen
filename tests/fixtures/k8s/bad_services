@@ -1,0 +1,3 @@
+ClusterIP	default/kubernetes	443 	
+LoadBalancer	demo/lb	443:30742 	192.0.2.0/24 
+NodePort	demo/np	80:31466 	

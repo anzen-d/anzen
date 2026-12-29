@@ -4,6 +4,8 @@
 # tests/test_checks_k8s.bats — Kubernetes checks against a stubbed kubectl.
 # The stub fails like the real one: denied resources, a missing resource type
 # and "get NAME --all-namespaces" all exit 1 with nothing on stdout.
+# The files in fixtures/k8s are what the templates printed on a real API server
+# (Kubernetes 1.31): the RBAC defaults, and in bad_* objects made for the tests.
 
 setup() {
     ANZEN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
@@ -23,6 +25,7 @@ setup() {
     DENY="" ANON=401 BINDINGS="" PRIV="" HOSTNET="" HOSTPID="" ENVS=$'demo/app\t  '
     SA=$'demo\tfalse\nkube-system\t' NETPOL=demo NAMESPACES=$'demo\nkube-system'
     LABELS=$'demo\t{"pod-security.kubernetes.io/enforce":"baseline"}\nkube-system\t{}'
+    BAD=false PODS="" CONTROL=""
     OPENSHIFT="" APISERVER='kube-apiserver-a ["kube-apiserver","--encryption-provider-config=/etc/enc.yaml"] '
 }
 
@@ -30,8 +33,23 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
 
 curl() { printf '%s' "$ANON"; }
 
+# _template ARGS — answer to a go-template query: the RBAC defaults, and with
+# BAD=true also the objects with problems. PODS and CONTROL replace the pods
+_template() {
+    local kind=${2%%.*} dir="$ANZEN_DIR/tests/fixtures/k8s"
+    [ "$DENY" = "$kind" ] && return 1
+    [[ "$*" == *"component in"* ]] && kind=control_plane
+    case "$kind" in
+        clusterroles|roles|clusterrolebindings|rolebindings) cat "$dir/$kind" ;;
+        pods) [ -z "$PODS" ] || { printf '%s\n' "$PODS"; return; } ;;
+        control_plane) [ -z "$CONTROL" ] || { printf '%s\n' "$CONTROL"; return; } ;;
+    esac
+    if $BAD; then cat "$dir/bad_$kind"; fi
+}
+
 kubectl() {
     case "$*" in
+        "config current-context") echo prod; return ;;
         "config view"*) printf 'https://k8s.example.com:6443'; return ;;
         "get --raw /version") [ "$DENY" != unreachable ]; return ;;
         cluster-info) [ -z "$DENY" ]; return ;;
@@ -40,6 +58,7 @@ kubectl() {
     if [ "$DENY" = all ] || [ "$DENY" = "$2" ]; then
         echo "Error from server (Forbidden)" >&2; return 1
     fi
+    case "$*" in *go-template*) _template "$@"; return ;; esac
     case "$*" in
         "get serviceaccount"*" default "*--all-namespaces*) return 1 ;;
         "get apiserver"*) [ -n "$OPENSHIFT" ] && printf '%s' "$OPENSHIFT" ;;
@@ -60,10 +79,10 @@ kubectl() {
 _run() { : > "$FINDINGS_FILE"; _k8s_checks >/dev/null; }
 _has() { grep -qF -- "$1" "$FINDINGS_FILE"; }
 
-@test "k8s: a clean cluster gives ten OK and nothing else" {
+@test "k8s: a clean cluster gives OK and one line about the control plane" {
     _run
-    [ "$(grep -c '^OK' "$FINDINGS_FILE")" -eq 10 ]
-    [ "$(grep -vc '^OK' "$FINDINGS_FILE")" -eq 0 ]
+    [ "$(grep -c '^OK' "$FINDINGS_FILE")" -eq 36 ]
+    [ "$(grep -v '^OK' "$FINDINGS_FILE" | cut -f1,3)" = $'INFO\t[k8s] Flags not checked, no such pods in kube-system: kube-apiserver, kube-controller-manager, kube-scheduler, etcd (managed cluster, k3s or run outside the cluster)' ]
 }
 
 @test "k8s: no rights on the cluster never reads as OK" {
@@ -71,14 +90,14 @@ _has() { grep -qF -- "$1" "$FINDINGS_FILE"; }
     _run
     # Only the anonymous request does not depend on the rights of the login
     [ "$(grep '^OK' "$FINDINGS_FILE" | cut -f3)" = "[k8s] API server requires authentication" ]
-    [ "$(grep -c '^WARN.*Could not check' "$FINDINGS_FILE")" -eq 8 ]
+    [ "$(grep -c '^WARN.*Could not check' "$FINDINGS_FILE")" -eq 17 ]
     _has "etcd encryption at rest not confirmed"
 }
 
 @test "k8s: one denied resource only affects its own checks" {
     DENY=pods
     _run
-    [ "$(grep -c 'Could not check.*kubectl get pods failed' "$FINDINGS_FILE")" -eq 4 ]
+    [ "$(grep -c 'Could not check.*kubectl get pods failed' "$FINDINGS_FILE")" -eq 6 ]
     _has "[k8s] No unexpected cluster-admin bindings"
     DENY=networkpolicies
     _run
@@ -147,7 +166,7 @@ _has() { grep -qF -- "$1" "$FINDINGS_FILE"; }
     NETPOL="" LABELS=$'demo\t{}' ANON=200 SA=$'demo\t' APISERVER=""
     _run
     # IDs are what anzen.accept and the history refer to: they must not change
-    diff <(grep -v '^OK' "$FINDINGS_FILE" | cut -f1,3,4) - <<'EOF'
+    diff <(grep -v '^OK\|Flags not checked' "$FINDINGS_FILE" | cut -f1,3,4) - <<'EOF'
 WARN	[k8s] API server responds to unauthenticated requests	container-security-dd759656
 WARN	[k8s] cluster-admin binding: ci-deployer (ServiceAccount/ci )	container-security-dde2fe45
 FAIL	[k8s] Privileged pod: demo/bad  [CIS 5.2.1]	container-security-63a1386d
@@ -159,4 +178,169 @@ WARN	[k8s] No NetworkPolicy in namespace: demo  [CIS 5.3.2]	container-security-5
 WARN	[k8s] No Pod Security Standard label on namespace: demo  [CIS 5.2]	container-security-2b53b218
 WARN	[k8s] etcd encryption at rest not confirmed  [CIS 1.2.31]	container-security-89968b4b
 EOF
+}
+
+_lines() { grep -E "^(WARN|FAIL|INFO)" "$FINDINGS_FILE" | cut -f1,3 | grep -E -- "$1"; }
+
+@test "k8s rbac: roles and bindings with too many rights" {
+    BAD=true; _run
+    diff <(_lines 'Role' | sort) - <<'EOF'
+FAIL	[k8s] ClusterRole/system:evil allows everything (wildcard groups, resources and verbs)
+FAIL	[k8s] ClusterRoleBinding/cluster-admin gives cluster-admin to User eve
+FAIL	[k8s] ClusterRoleBinding/cluster-admin%ncluster-admin gives cluster-admin to User mallory
+FAIL	[k8s] ClusterRoleBinding/everybody gives ClusterRole/view to requests without a login (User system:anonymous)
+WARN	[k8s] Built-in ClusterRole/admin has a right that is not in the Kubernetes defaults: wildcard
+WARN	[k8s] Built-in ClusterRole/system:controller:clusterrole-aggregation-controller is given to User mallory by ClusterRoleBinding/borrowed
+WARN	[k8s] ClusterRole/extra-admin uses a wildcard for resources or verbs
+WARN	[k8s] ClusterRole/extra-view can read all secrets in its scope
+WARN	[k8s] ClusterRole/new%nline can raise rights (escalate, bind or impersonate)
+WARN	[k8s] ClusterRole/new%nline can read all secrets in its scope
+WARN	[k8s] ClusterRole/new%nline can run commands in pods (exec or attach)
+WARN	[k8s] ClusterRole/view can read all secrets in its scope
+WARN	[k8s] ClusterRoleBinding/everybody gives ClusterRole/view to every login (Group system:authenticated)
+WARN	[k8s] ClusterRoleBinding/everybody gives ClusterRole/view to every service account (Group system:serviceaccounts:demo)
+WARN	[k8s] Role/demo/ci can start pods
+WARN	[k8s] Role/demo/ci uses a wildcard for resources or verbs
+WARN	[k8s] RoleBinding/demo/ci gives Role/demo/ci to a default service account (ServiceAccount demo/default)
+WARN	[k8s] RoleBinding/demo/ci gives Role/demo/ci to a default service account (ServiceAccount open/default)
+EOF
+}
+
+@test "k8s rbac: no OK when one of the four lists could not be read" {
+    local r
+    for r in clusterroles roles clusterrolebindings rolebindings; do
+        DENY=$r; _run
+        _has "Could not check rights in $r"
+        run grep -E $'^OK\t.*(role|rights|cluster-admin bindings have)' "$FINDINGS_FILE"
+        [ "$status" -eq 1 ]
+    done
+}
+
+@test "k8s pods: findings are per workload and per namespace" {
+    BAD=true; _run
+    diff <(_lines 'demo/(Deploy|Pod)|in namespace demo|kube-system work') - <<'EOF'
+FAIL	[k8s] demo/Pod/ipc-1 uses hostIPC
+WARN	[k8s] demo/Deployment/web adds capabilities: NET_RAW
+FAIL	[k8s] demo/Deployment/web adds dangerous capabilities: SYS_ADMIN
+FAIL	[k8s] demo/Deployment/web can reach the container runtime socket: /var/run
+WARN	[k8s] demo/Deployment/web mounts host paths: /srv/da%nta
+FAIL	[k8s] demo/Deployment/web mounts sensitive host paths: /etc
+INFO	[k8s] Images with a tag but no digest in namespace demo (2 workloads)
+WARN	[k8s] Images without a fixed version (latest or no tag) in namespace demo (2 workloads)
+WARN	[k8s] No memory limit in namespace demo (4 workloads)
+WARN	[k8s] allowPrivilegeEscalation is not false in namespace demo (4 workloads)
+WARN	[k8s] Containers may run as root in namespace demo (4 workloads)
+WARN	[k8s] No seccomp profile in namespace demo (4 workloads)
+INFO	[k8s] kube-system workloads with access to the host, compare them with your installation: Pod/etcd-cp1 (host network); Pod/kube-apiserver-cp1 (host network); Pod/sys (host network, privileged)
+EOF
+    # The pod with all settings right is in no finding
+    run _lines 'safe'
+    [ "$status" -eq 1 ]
+}
+
+@test "k8s pods: container settings win over pod settings, static pods lose the node name" {
+    # P NS NAME OWNER HASH NET PID IPC MEMORY NONROOT USER SECCOMP
+    # C IMAGE PRIVILEGED ESCALATION NONROOT USER SECCOMP CAPS MEMORY
+    local d='"x@sha256:0"'
+    PODS=$'P\ta\tp1\t"DaemonSet"/"agent"\t\t\t\t\t1Gi\ttrue\t1000\tRuntimeDefault\nC\t'$d$'\t\tfalse\t\t0\tUnconfined\t\t'
+    PODS+=$'\nP\tkube-system\tproxy-node-1\t"Node"/"node-1"\t\ttrue\t\t\t\t\t\t\nC\t'$d$'\t\t\t\t\t\t\t\nV\t"/run/containerd/containerd.sock"'
+    _run
+    diff <(_lines 'in namespace|kube-system work') - <<'EOF'
+WARN	[k8s] Containers may run as root in namespace a (1 workloads)
+WARN	[k8s] No seccomp profile in namespace a (1 workloads)
+INFO	[k8s] kube-system workloads with access to the host, compare them with your installation: StaticPod/proxy (host network, runtime socket)
+EOF
+}
+
+@test "k8s pods: host paths that hold the runtime socket or system data" {
+    local p
+    _path() { PODS=$'P\ta\tp\t\t\t\t\t\t\t\t\t\nV\t"'"$1"'"'; : > "$FINDINGS_FILE"; _k8s_pod_checks >/dev/null; }
+    _K8S_CLUSTER=prod
+    for p in / /run /var/run/ //run/./ /run/k3s/containerd /var/run/docker.sock /srv/crio.sock; do
+        _path "$p"; _has "a/Pod/p can reach the container runtime socket"
+    done
+    for p in /etc/kubernetes /var/lib/kubelet /var /proc /root/.ssh /var/lib/etcd/member; do
+        _path "$p"; _has "a/Pod/p mounts sensitive host paths"
+    done
+    for p in /srv/data /var/log/app /runner /etcd-backup; do
+        _path "$p"; _has "a/Pod/p mounts host paths"
+    done
+}
+
+@test "k8s network: exposed services, ingress without TLS, default deny" {
+    BAD=true; _run
+    diff <(_lines 'Service |Ingress |default deny') - <<'EOF'
+INFO	[k8s] Service demo/lb is a LoadBalancer for listed sources only: 192.0.2.0/24
+WARN	[k8s] Service reachable from outside the cluster: demo/np (NodePort)
+WARN	[k8s] Ingress without TLS: demo/plain
+WARN	[k8s] No default deny for Egress in namespace: demo
+WARN	[k8s] No default deny for Ingress in namespace: demo
+WARN	[k8s] No default deny for Ingress in namespace: open
+EOF
+}
+
+@test "k8s control plane: kubeadm flags" {
+    BAD=true; _run
+    diff <(_lines 'expected setting|Flags not') - <<'EOF'
+WARN	[k8s] kube-apiserver does not have the expected setting: --kubelet-certificate-authority is set
+WARN	[k8s] kube-apiserver does not have the expected setting: --profiling=false
+WARN	[k8s] kube-apiserver does not have the expected setting: --audit-log-path is set
+WARN	[k8s] kube-apiserver does not have the expected setting: --audit-log-maxage of at least 30 days
+WARN	[k8s] kube-apiserver does not have the expected setting: --audit-log-maxbackup of at least 10 files
+WARN	[k8s] kube-apiserver does not have the expected setting: --audit-log-maxsize of at least 100 MB
+WARN	[k8s] kube-scheduler does not have the expected setting: --profiling=false
+INFO	[k8s] Flags not checked, no such pods in kube-system: kube-controller-manager (managed cluster, k3s or run outside the cluster)
+EOF
+    # A flag and its value as two arguments
+    grep -q $'^OK\t.*etcd: --peer-key-file is set' "$FINDINGS_FILE"
+}
+
+@test "k8s control plane: every API server has to pass, a mode file is not judged" {
+    CONTROL=$'P\t"kube-apiserver"\n"--authorization-mode=Node,RBAC"\nP\t"kube-apiserver"\n"--authorization-mode=RBAC,AlwaysAllow"'
+    _run
+    _has "expected setting: --authorization-mode without AlwaysAllow"
+    _has "expected setting: --authorization-mode with Node"
+    _has "[k8s] kube-apiserver: --authorization-mode with RBAC"
+    CONTROL=$'P\t"kube-apiserver"\n"kube-apiserver"'; _run
+    _has "expected setting: --authorization-mode without AlwaysAllow"
+    CONTROL=$'P\t"kube-apiserver"\n"--authorization-config=/etc/authz.yaml"'; _run
+    grep -q $'^INFO\t.*from a file, check there: --authorization-mode with RBAC' "$FINDINGS_FILE"
+}
+
+@test "k8s: an awk that fails is not a pass" {
+    awk() { return 2; }
+    BAD=true; _run || true
+    unset -f awk
+    _has "Could not evaluate roles and bindings"
+    _has "Could not evaluate pods"
+    _has "Could not evaluate control plane flags"
+    run grep -E $'^OK\t.*(No role|runtime socket|kube-apiserver|deny)' "$FINDINGS_FILE"
+    [ "$status" -eq 1 ]
+}
+
+@test "k8s: every finding names a check, and checks.tsv finds the same one by message" {
+    f_check() { printf 'CHECK\t%s\n' "$1" >> "$FINDINGS_FILE"; }
+    local all; all=$(mktemp)
+    for BAD in true false; do for DENY in "" all; do ANON=403 _run; cat "$FINDINGS_FILE" >> "$all"; done; done
+    DENY="" PRIV=$'demo/bad\ttrue ' HOSTNET=demo/bad HOSTPID=demo/bad ENVS=$'demo/bad\ts1 ' NETPOL=""
+    LABELS=$'demo\t{}' SA=$'demo\t' APISERVER="" BINDINGS=$'x\tUser/y '; _run; cat "$FINDINGS_FILE" >> "$all"
+    run awk -F'\t' '
+        FILENAME != ARGV[2] { if ($0 !~ /^#/ && "Container Security" ~ ("^(" $1 ")$")) { re[++n] = tolower($2); id[n] = $3 } next }
+        $1 == "CHECK" { want = $2; next }
+        {
+            got = ""; for (i = 1; i <= n; i++) if (tolower($3) ~ re[i]) { got = id[i]; break }
+            if (got != want) print want " but by message " got ": " $3
+            want = "none"
+        }' "$ANZEN_DIR/lib/data/checks.tsv" "$all"
+    rm -f "$all"
+    echo "$output"
+    [ "$status" -eq 0 ] && [ -z "$output" ]
+}
+
+@test "k8s: the cluster name comes from the context, then the kubeconfig" {
+    [ "$(_k8s_cluster)" = prod ]
+    kubectl() { [ "$1 $2" = "config view" ] && printf 'k8s\n'; }
+    [ "$(_k8s_cluster)" = k8s ]
+    kubectl() { return 1; }
+    [ "$(_k8s_cluster)" = unnamed ]
 }

@@ -1,0 +1,3 @@
+R	Role	"demo"	"ci"
+r	"apps" 	"deployments" 	"patch" 	
+r	"" 	"pods" 	"get" "*" 	

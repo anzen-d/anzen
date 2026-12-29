@@ -1,0 +1,3 @@
+B	RoleBinding	"demo"	"ci"	Role	"ci"
+s	ServiceAccount	"demo"	"default"
+s	User		"system:serviceaccount:open:default"

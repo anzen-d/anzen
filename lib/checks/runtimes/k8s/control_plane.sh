@@ -1,0 +1,133 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The Anzen contributors
+# runtimes/k8s/control_plane.sh — flags of the control plane pods (kubeadm)
+
+_K8S_TPL_CONTROL='{{range .items}}{{with index .metadata.labels "component"}}P{{"\t"}}{{printf "%q" .}}{{end}}{{"\n"}}{{range .spec.containers}}{{range .command}}{{printf "%q" .}}{{"\n"}}{{end}}{{range .args}}{{printf "%q" .}}{{"\n"}}{{end}}{{end}}{{end}}'
+
+# COMPONENT|ID|FLAG|TEST|VALUE|TEXT. Tests: is, not (a missing flag passes),
+# set, unset, has, lacks (an entry of a comma list; a missing flag fails "has"
+# and passes "lacks"), min. The CIS sections are in lib/data/checks.tsv
+_K8S_FLAGS='
+kube-apiserver|token_auth_file|token-auth-file|unset||no --token-auth-file
+kube-apiserver|kubelet_client_cert|kubelet-client-certificate|set||--kubelet-client-certificate is set
+kube-apiserver|kubelet_client_key|kubelet-client-key|set||--kubelet-client-key is set
+kube-apiserver|kubelet_ca|kubelet-certificate-authority|set||--kubelet-certificate-authority is set
+kube-apiserver|authz_always_allow|authorization-mode|authz_lacks|AlwaysAllow|--authorization-mode without AlwaysAllow
+kube-apiserver|authz_node|authorization-mode|has|Node|--authorization-mode with Node
+kube-apiserver|authz_rbac|authorization-mode|has|RBAC|--authorization-mode with RBAC
+kube-apiserver|admission_always_admit|enable-admission-plugins|lacks|AlwaysAdmit|--enable-admission-plugins without AlwaysAdmit
+kube-apiserver|admission_node_restriction|enable-admission-plugins|has|NodeRestriction|--enable-admission-plugins with NodeRestriction
+kube-apiserver|admission_service_account|disable-admission-plugins|lacks|ServiceAccount|--disable-admission-plugins without ServiceAccount
+kube-apiserver|admission_namespace_lifecycle|disable-admission-plugins|lacks|NamespaceLifecycle|--disable-admission-plugins without NamespaceLifecycle
+kube-apiserver|profiling|profiling|is|false|--profiling=false
+kube-apiserver|audit_log|audit-log-path|set||--audit-log-path is set
+kube-apiserver|audit_log_age|audit-log-maxage|min|30|--audit-log-maxage of at least 30 days
+kube-apiserver|audit_log_backups|audit-log-maxbackup|min|10|--audit-log-maxbackup of at least 10 files
+kube-apiserver|audit_log_size|audit-log-maxsize|min|100|--audit-log-maxsize of at least 100 MB
+kube-apiserver|service_account_lookup|service-account-lookup|not|false|--service-account-lookup is not off
+kube-apiserver|service_account_key|service-account-key-file|set||--service-account-key-file is set
+kube-apiserver|etcd_client_cert|etcd-certfile|set||--etcd-certfile is set
+kube-apiserver|etcd_client_key|etcd-keyfile|set||--etcd-keyfile is set
+kube-apiserver|etcd_ca|etcd-cafile|set||--etcd-cafile is set
+kube-apiserver|tls_cert|tls-cert-file|set||--tls-cert-file is set
+kube-apiserver|tls_key|tls-private-key-file|set||--tls-private-key-file is set
+kube-apiserver|client_ca|client-ca-file|set||--client-ca-file is set
+kube-controller-manager|profiling|profiling|is|false|--profiling=false
+kube-controller-manager|service_account_credentials|use-service-account-credentials|is|true|--use-service-account-credentials=true
+kube-controller-manager|service_account_key|service-account-private-key-file|set||--service-account-private-key-file is set
+kube-controller-manager|root_ca|root-ca-file|set||--root-ca-file is set
+kube-controller-manager|bind_address|bind-address|is|127.0.0.1|--bind-address=127.0.0.1
+kube-scheduler|profiling|profiling|is|false|--profiling=false
+kube-scheduler|bind_address|bind-address|is|127.0.0.1|--bind-address=127.0.0.1
+etcd|cert|cert-file|set||--cert-file is set
+etcd|key|key-file|set||--key-file is set
+etcd|client_cert_auth|client-cert-auth|is|true|--client-cert-auth=true
+etcd|auto_tls|auto-tls|not|true|--auto-tls is not on
+etcd|peer_cert|peer-cert-file|set||--peer-cert-file is set
+etcd|peer_key|peer-key-file|set||--peer-key-file is set
+etcd|peer_client_cert_auth|peer-client-cert-auth|is|true|--peer-client-cert-auth=true
+etcd|peer_auto_tls|peer-auto-tls|not|true|--peer-auto-tls is not on
+'
+
+# _k8s_flag_scan — pod commands on stdin; every pod of a component has to pass:
+#   none  COMPONENT                      no pod seen
+#   ok|bad|manual  COMPONENT  ID  TEXT  SEEN
+_k8s_flag_scan() {
+    ANZEN_K8S_FLAGS=$_K8S_FLAGS awk -F'\t' '
+        function unq(s) { gsub(/^"|"$/, "", s); return s }
+        $1 == "P" { pod++; comp[pod] = unq($2); flag = ""; next }
+        pod == 0 || $0 == "" { next }
+        {
+            arg = unq($0)
+            if (arg ~ /^--/) {
+                sub(/^--/, "", arg); eq = index(arg, "=")
+                flag = eq ? substr(arg, 1, eq - 1) : arg
+                val[pod, flag] = eq ? substr(arg, eq + 1) : "true"
+                if (eq) flag = ""
+            } else if (flag != "") { val[pod, flag] = arg; flag = "" }
+        }
+        function passes(p, name, test, want,    v, there, listed) {
+            there = (p, name) in val; v = there ? val[p, name] : ""
+            listed = index("," v ",", "," want ",") > 0
+            if (test == "is") return v == want
+            if (test == "not") return v != want
+            if (test == "set") return v != "" && v != "true"
+            if (test == "unset") return !there
+            if (test == "has") return listed
+            if (test == "lacks") return !listed
+            # Without the flag the API server allows everything
+            if (test == "authz_lacks") return v != "" && !listed
+            if (test == "min") return v ~ /^[0-9]+$/ && v + 0 >= want + 0
+            return 0
+        }
+        END {
+            n = split(ENVIRON["ANZEN_K8S_FLAGS"], line, "\n")
+            for (i = 1; i <= n; i++) {
+                if (split(line[i], f, "|") < 6) continue
+                here = 0; bad = 0; unsure = 0; seen = ""
+                for (p = 1; p <= pod; p++) {
+                    if (comp[p] != f[1]) continue
+                    here++
+                    v = ((p, f[3]) in val) ? "--" f[3] "=" val[p, f[3]] : "--" f[3] " is not set"
+                    if (index("; " seen "; ", "; " v "; ") == 0) seen = seen (seen == "" ? "" : "; ") v
+                    # The modes can be in a file on the node instead
+                    if (f[3] == "authorization-mode" && ((p, "authorization-config") in val)) unsure = 1
+                    else if (!passes(p, f[3], f[4], f[5])) bad = 1
+                }
+                if (!here) { if (!(f[1] in told)) print "none\t" f[1]; told[f[1]] = 1; continue }
+                print (bad ? "bad" : unsure ? "manual" : "ok") "\t" f[1] "\t" f[2] "\t" f[6] "\t" seen
+            }
+            print "end"
+        }' | tr '\\' '%'
+}
+
+_k8s_control_plane_checks() {
+    _k8s_get "control plane flags" k8s.control_plane.visible pods -n kube-system \
+        -l 'component in (kube-apiserver,kube-controller-manager,kube-scheduler,etcd)' \
+        -o go-template="$_K8S_TPL_CONTROL" || return 0
+
+    # shellcheck disable=SC2034  # read by _k8s_none and _k8s_scanned
+    local -A seen=()
+    local result component id text value missing=""
+    while IFS=$'\t' read -r result component id text value; do
+        [ "$result" = end ] && { seen[end]=1; continue; }
+        if [ "$result" = none ]; then missing+="${missing:+, }$component"; continue; fi
+        _k8s_f "k8s.${component//-/_}.$id" k8s.component "$component"
+        f_evidence api "kubectl get pods -n kube-system" "$value"
+        case "$result" in
+            ok)  ok "[k8s] $component: $text" ;;
+            bad) warn "[k8s] $component does not have the expected setting: $text"
+                 remedy "# On each control plane node edit /etc/kubernetes/manifests/$component.yaml. Seen: $value" ;;
+            *)   f_status manual
+                 info "[k8s] $component reads its authorization modes from a file, check there: $text" ;;
+        esac
+    done < <(_k8s_flag_scan <<< "$_K8S_OUT")
+    _k8s_scanned k8s.control_plane.visible "control plane flags"
+
+    # Managed clusters, k3s, or an etcd outside the cluster
+    if [ -n "$missing" ]; then
+        _k8s_f k8s.control_plane.visible k8s.cluster "$_K8S_CLUSTER"; f_status not_applicable
+        info "[k8s] Flags not checked, no such pods in kube-system: $missing (managed cluster, k3s or run outside the cluster)"
+    fi
+}

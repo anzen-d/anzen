@@ -3,13 +3,58 @@
 # Copyright (C) 2026 The Anzen contributors
 # runtimes/k8s.sh — Kubernetes cluster security checks
 
-# _k8s_get WHAT RESOURCE KUBECTL_ARGS... — `kubectl get RESOURCE ARGS` into
+for _k8s_file in "${BASH_SOURCE[0]%.sh}"/{rbac,pods,network,control_plane}.sh; do
+    # shellcheck source=/dev/null
+    source "$_k8s_file"
+done
+unset _k8s_file
+
+# lib/finding.sh gives these a body; without it a check still has to run
+if ! declare -F f_check >/dev/null; then
+    f_check() { :; }; f_resource() { :; }; f_asset() { :; }; f_evidence() { :; }; f_status() { :; }
+fi
+
+# _k8s_cluster — name of the cluster for the reports: the context, or the
+# cluster of the kubeconfig, or "unnamed" (a login from inside a pod has neither)
+_k8s_cluster() {
+    local name
+    name=$(kubectl config current-context 2>/dev/null) || name=""
+    [ -n "$name" ] || name=$(kubectl config view --minify -o jsonpath='{.clusters[0].name}' 2>/dev/null) || name=""
+    name=$(tr -d '[:cntrl:]' <<< "$name")
+    printf '%s' "${name:-unnamed}"
+}
+
+# _k8s_f CHECK_ID RESOURCE_TYPE NAME — describe the next finding
+_k8s_f() { f_check "$1"; f_asset "cluster/$_K8S_CLUSTER"; f_resource "$2" "$3"; }
+
+# _k8s_pass CHECK_ID MESSAGE — OK for the whole cluster
+_k8s_pass() { _k8s_f "$1" k8s.cluster "$_K8S_CLUSTER"; ok "[k8s] $2"; }
+
+# _k8s_none GROUP KIND MESSAGE — OK when no finding of KIND is in the caller's
+# list "seen", and only when the scan ran to its end
+_k8s_none() { [ -n "${seen[$2]:-}" ] || [ -z "${seen[end]:-}" ] || _k8s_pass "k8s.$1.$2" "$3"; }
+
+# _k8s_scanned CHECK_ID WHAT — an awk that fails gives an empty list, not a pass
+_k8s_scanned() {
+    [ -n "${seen[end]:-}" ] && return 0
+    _k8s_f "$1" k8s.cluster "$_K8S_CLUSTER"; f_status error
+    warn "[k8s] Could not evaluate $2: awk failed"
+}
+
+# _k8s_ref NS/NAME or NAME — as quoted kubectl arguments
+_k8s_ref() {
+    if [[ "$1" == */* ]]; then printf '%s -n %s' "$(_q "${1#*/}")" "$(_q "${1%%/*}")"
+    else _q "$1"; fi
+}
+
+# _k8s_get WHAT CHECK_ID RESOURCE KUBECTL_ARGS... — `kubectl get RESOURCE ARGS` into
 # _K8S_OUT. When kubectl fails (RBAC denies it, timeout), it records that WHAT
 # could not be checked and returns 1: an empty answer must never read as OK
 _k8s_get() {
-    local what=$1 resource=$2; shift 2
+    local what=$1 check=$2 resource=$3; shift 3
     if _K8S_OUT=$(kubectl get "$resource" "$@" 2>/dev/null); then return 0; fi
     _K8S_OUT=""
+    _k8s_f "$check" k8s.cluster "$_K8S_CLUSTER"; f_status error
     warn "[k8s] Could not check $what: kubectl get $resource failed"
     remedy "# Run the audit with a read-only cluster role; test it with: kubectl auth can-i list $resource --all-namespaces"
     return 1
@@ -44,27 +89,31 @@ _k8s_etcd_encrypted() {
 }
 
 _k8s_checks() {
-    local _K8S_OUT=""
+    local _K8S_OUT="" _K8S_CLUSTER
+    _K8S_CLUSTER=$(_k8s_cluster)
 
     # ── API server access ─────────────────────────────────────────────────────
     case "$(_k8s_anon_status)" in
         200)
+            _k8s_f k8s.api.anonymous_access k8s.cluster "$_K8S_CLUSTER"
             warn "[k8s] API server responds to unauthenticated requests"
             remedy "# Set --anonymous-auth=false in kube-apiserver manifest" ;;
         401)
-            ok "[k8s] API server requires authentication" ;;
+            _k8s_pass k8s.api.anonymous_access "API server requires authentication" ;;
         403)
             # The Kubernetes default: anonymous requests pass authentication
             # and RBAC refuses them
+            _k8s_f k8s.api.anonymous_access k8s.cluster "$_K8S_CLUSTER"
             info "[k8s] API server accepts anonymous requests, RBAC denies them /api" ;;
         *)
+            _k8s_f k8s.api.anonymous_access k8s.cluster "$_K8S_CLUSTER"; f_status error
             warn "[k8s] Could not check anonymous access to the API server"
             remedy "# Needs curl and a kubeconfig with an https server address that answers from this host" ;;
     esac
 
     # ── RBAC: cluster-admin bindings outside kube-system ─────────────────────
     local binding subjects found
-    if _k8s_get "cluster-admin bindings" clusterrolebindings \
+    if _k8s_get "cluster-admin bindings" k8s.rbac.cluster_admin_binding clusterrolebindings \
         -o jsonpath='{range .items[?(@.roleRef.name=="cluster-admin")]}{.metadata.name}{"\t"}{range .subjects[*]}{.kind}/{.name}{" "}{end}{"\n"}{end}'
     then
         found=false
@@ -75,81 +124,91 @@ _k8s_checks() {
                 cluster-admin|system:masters|kubeadm:cluster-admins) continue ;;
             esac
             found=true
+            _k8s_f k8s.rbac.cluster_admin_binding k8s.clusterrolebinding "$binding"
+            f_evidence api "kubectl get clusterrolebindings" "$subjects"
             warn "[k8s] cluster-admin binding: $binding ($subjects)"
             remedy "kubectl delete clusterrolebinding $(_q "$binding")  # review first"
         done <<< "$_K8S_OUT"
-        $found || ok "[k8s] No unexpected cluster-admin bindings"
+        $found || _k8s_pass k8s.rbac.cluster_admin_binding "No unexpected cluster-admin bindings"
     fi
 
     # ── Privileged / host-network pods ────────────────────────────────────────
     local priv_pods hostnet_pods hostpid_pods
 
-    if _k8s_get "privileged pods" pods --all-namespaces \
-        -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\t"}{range .spec.containers[*]}{.securityContext.privileged}{" "}{end}{"\n"}{end}'
+    if _k8s_get "privileged pods" k8s.pods.privileged pods --all-namespaces \
+        -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\t"}{range .spec.containers[*]}{.securityContext.privileged}{" "}{end}{range .spec.initContainers[*]}{.securityContext.privileged}{" "}{end}{range .spec.ephemeralContainers[*]}{.securityContext.privileged}{" "}{end}{"\n"}{end}'
     then
         priv_pods=$(grep -v "^kube-system/" <<< "$_K8S_OUT" | grep "true" || true)
         if [ -n "$priv_pods" ]; then
             while IFS=$'\t' read -r pod _; do
                 [ -z "$pod" ] && continue
+                _k8s_f k8s.pods.privileged k8s.pod "$pod"
+                f_evidence api "kubectl get pods" "securityContext.privileged: true"
                 fail "[k8s] Privileged pod: $pod  [CIS 5.2.1]"
                 remedy "# Remove securityContext.privileged: true from $pod"
             done <<< "$priv_pods"
         else
-            ok "[k8s] No privileged pods (outside kube-system)"
+            _k8s_pass k8s.pods.privileged "No privileged pods (outside kube-system)"
         fi
     fi
 
-    if _k8s_get "pods using hostNetwork" pods --all-namespaces \
+    if _k8s_get "pods using hostNetwork" k8s.pods.host_network pods --all-namespaces \
         -o jsonpath='{range .items[?(@.spec.hostNetwork==true)]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}'
     then
         hostnet_pods=$(grep -v "^kube-system/" <<< "$_K8S_OUT" || true)
         if [ -n "$hostnet_pods" ]; then
             while IFS= read -r pod; do
                 [ -z "$pod" ] && continue
+                _k8s_f k8s.pods.host_network k8s.pod "$pod"
+                f_evidence api "kubectl get pods" "hostNetwork: true"
                 fail "[k8s] Pod uses hostNetwork: $pod  [CIS 5.2.4]"
                 remedy "# Remove hostNetwork: true from $pod spec"
             done <<< "$hostnet_pods"
         else
-            ok "[k8s] No pods using hostNetwork (outside kube-system)"
+            _k8s_pass k8s.pods.host_network "No pods using hostNetwork (outside kube-system)"
         fi
     fi
 
-    if _k8s_get "pods using hostPID" pods --all-namespaces \
+    if _k8s_get "pods using hostPID" k8s.pods.host_pid pods --all-namespaces \
         -o jsonpath='{range .items[?(@.spec.hostPID==true)]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}'
     then
         hostpid_pods=$(grep -v "^kube-system/" <<< "$_K8S_OUT" || true)
         if [ -n "$hostpid_pods" ]; then
             while IFS= read -r pod; do
                 [ -z "$pod" ] && continue
+                _k8s_f k8s.pods.host_pid k8s.pod "$pod"
+                f_evidence api "kubectl get pods" "hostPID: true"
                 fail "[k8s] Pod uses hostPID: $pod  [CIS 5.2.2]"
                 remedy "# Remove hostPID: true from $pod spec"
             done <<< "$hostpid_pods"
         else
-            ok "[k8s] No pods using hostPID (outside kube-system)"
+            _k8s_pass k8s.pods.host_pid "No pods using hostPID (outside kube-system)"
         fi
     fi
 
     # ── Secrets mounted as env vars ───────────────────────────────────────────
     local env_secrets
-    if _k8s_get "secrets in environment variables" pods --all-namespaces \
+    if _k8s_get "secrets in environment variables" k8s.pods.secrets_in_env pods --all-namespaces \
         -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\t"}{range .spec.containers[*]}{range .env[*]}{.valueFrom.secretKeyRef.name}{" "}{end}{end}{"\n"}{end}'
     then
         env_secrets=$(grep -v $'\t *$' <<< "$_K8S_OUT" | grep -v "^kube-system/" || true)
         if [ -n "$env_secrets" ]; then
             while IFS=$'\t' read -r pod secrets; do
                 [ -z "$pod" ] && continue
+                _k8s_f k8s.pods.secrets_in_env k8s.pod "$pod"
+                f_evidence api "kubectl get pods" "names of the secrets: $secrets"
                 warn "[k8s] Secrets as env vars in $pod: $secrets  [CIS 5.4.1]"
                 remedy "# Mount secrets as volumes instead of env vars in $pod"
             done <<< "$env_secrets"
         else
-            ok "[k8s] No secrets exposed as environment variables"
+            _k8s_pass k8s.pods.secrets_in_env "No secrets exposed as environment variables"
         fi
     fi
 
     # ── Default service account token automount ───────────────────────────────
     # An unset field means the token is mounted
     local automount_ns ns
-    if _k8s_get "default service account token automount" serviceaccounts --all-namespaces \
+    if _k8s_get "default service account token automount" k8s.service_accounts.default_token serviceaccounts --all-namespaces \
         --field-selector metadata.name=default \
         -o jsonpath='{range .items[*]}{.metadata.namespace}{"\t"}{.automountServiceAccountToken}{"\n"}{end}'
     then
@@ -157,21 +216,23 @@ _k8s_checks() {
         if [ -n "$automount_ns" ]; then
             while IFS= read -r ns; do
                 [ -z "$ns" ] && continue
+                _k8s_f k8s.service_accounts.default_token k8s.serviceaccount "$ns/default"
+                f_evidence api "kubectl get serviceaccounts" "automountServiceAccountToken is not false"
                 warn "[k8s] Default SA token automount enabled in namespace: $ns  [CIS 5.1.6]"
                 remedy "kubectl patch serviceaccount default -n $(_q "$ns") -p '{\"automountServiceAccountToken\": false}'"
             done <<< "$automount_ns"
         else
-            ok "[k8s] Default SA token automount disabled in all namespaces"
+            _k8s_pass k8s.service_accounts.default_token "Default SA token automount disabled in all namespaces"
         fi
     fi
 
     # ── Network policies ──────────────────────────────────────────────────────
     local netpol_ns
-    if _k8s_get "network policies" networkpolicies --all-namespaces \
+    if _k8s_get "network policies" k8s.namespaces.network_policy networkpolicies --all-namespaces \
         -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}'
     then
         netpol_ns=$_K8S_OUT
-        if _k8s_get "namespaces without a network policy" namespaces \
+        if _k8s_get "namespaces without a network policy" k8s.namespaces.network_policy namespaces \
             -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'
         then
             found=false
@@ -179,37 +240,45 @@ _k8s_checks() {
                 case "$ns" in ""|kube-system|kube-public|kube-node-lease) continue ;; esac
                 grep -qxF -- "$ns" <<< "$netpol_ns" && continue
                 found=true
+                _k8s_f k8s.namespaces.network_policy k8s.namespace "$ns"
                 warn "[k8s] No NetworkPolicy in namespace: $ns  [CIS 5.3.2]"
                 remedy "# Add a default-deny NetworkPolicy to namespace $ns"
             done <<< "$_K8S_OUT"
-            $found || ok "[k8s] All namespaces have NetworkPolicy defined"
+            $found || _k8s_pass k8s.namespaces.network_policy "All namespaces have NetworkPolicy defined"
         fi
     fi
 
     # ── Pod Security Standards (PSA) ──────────────────────────────────────────
     local no_pss_ns
-    if _k8s_get "Pod Security Standard labels" namespaces \
+    if _k8s_get "Pod Security Standard labels" k8s.namespaces.pod_security namespaces \
         -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.labels}{"\n"}{end}'
     then
-        no_pss_ns=$(grep -v "kube-system\|kube-public\|kube-node-lease" <<< "$_K8S_OUT" \
+        no_pss_ns=$(grep -vE $'^(kube-system|kube-public|kube-node-lease)\t' <<< "$_K8S_OUT" \
             | grep -v "pod-security.kubernetes.io" || true)
         if [ -n "$no_pss_ns" ]; then
             while IFS=$'\t' read -r ns _; do
                 [ -z "$ns" ] && continue
+                _k8s_f k8s.namespaces.pod_security k8s.namespace "$ns"
                 warn "[k8s] No Pod Security Standard label on namespace: $ns  [CIS 5.2]"
                 remedy "kubectl label namespace $(_q "$ns") pod-security.kubernetes.io/enforce=baseline"
             done <<< "$no_pss_ns"
         else
-            ok "[k8s] All namespaces have Pod Security Standard labels"
+            _k8s_pass k8s.namespaces.pod_security "All namespaces have Pod Security Standard labels"
         fi
     fi
 
     # ── etcd encryption ───────────────────────────────────────────────────────
     # Not seen (managed cluster, no rights) also reads as "not confirmed"
     if _k8s_etcd_encrypted; then
-        ok "[k8s] etcd encryption provider configured"
+        _k8s_pass k8s.etcd.encryption_at_rest "etcd encryption provider configured"
     else
+        _k8s_f k8s.etcd.encryption_at_rest k8s.cluster "$_K8S_CLUSTER"
         warn "[k8s] etcd encryption at rest not confirmed  [CIS 1.2.31]"
         remedy "# Configure --encryption-provider-config in kube-apiserver"
     fi
+
+    _k8s_rbac_checks
+    _k8s_pod_checks
+    _k8s_network_checks
+    _k8s_control_plane_checks
 }
