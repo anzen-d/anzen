@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/anzen-d/anzen/raw/main/schema/report-v2.schema.json",
+  "title": "Anzen report v2",
+  "description": "The file that anzen --json-v2 writes: one audited host and its findings.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "tool", "asset", "generated_at", "findings"],
+  "properties": {
+    "schema_version": {"const": "2.0"},
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "version": {"type": "string"}
+      }
+    },
+    "asset": {
+      "description": "The host that was audited. A finding can name another asset in resource.asset_id.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["asset_id", "hostname", "os", "kernel", "arch"],
+      "properties": {
+        "asset_id": {"type": "string", "pattern": "^[a-z0-9_]+/.+$"},
+        "hostname": {"type": "string", "minLength": 1},
+        "os": {"type": "string"},
+        "kernel": {"type": "string"},
+        "arch": {"type": "string"}
+      }
+    },
+    "generated_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+    "findings": {
+      "type": "array",
+      "items": {"$ref": "finding-v2.schema.json"}
+    }
+  }
+}
