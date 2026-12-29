@@ -15,6 +15,7 @@ TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 GENERATE_HTML=false
 GENERATE_TXT=false
 GENERATE_JSON=false
+GENERATE_JSON_V2=false
 GENERATE_SARIF=false
 GENERATE_CSV=false
 GENERATE_REMEDIATE=false
@@ -49,6 +50,7 @@ for arg in "$@"; do
         --html)          GENERATE_HTML=true ;;
         --txt)           GENERATE_TXT=true ;;
         --json)          GENERATE_JSON=true ;;
+        --json-v2)       GENERATE_JSON_V2=true ;;
         --sarif)         GENERATE_SARIF=true ;;
         --csv)           GENERATE_CSV=true ;;
         --remediate)     GENERATE_REMEDIATE=true ;;
@@ -94,6 +96,8 @@ Output:
   --html               HTML report (reports/anzen_TIMESTAMP.html)
   --txt                Plain text report (reports/anzen_TIMESTAMP.txt)
   --json               JSON report (reports/anzen_TIMESTAMP.json)
+  --json-v2            JSON with severity, evidence and ISO 27001 / NIS2 references
+                       per finding (reports/anzen-v2_TIMESTAMP.json; local runs only)
   --sarif              SARIF 2.1.0 report for GitHub/GitLab code scanning
   --csv                CSV of the findings, with NIST / CIS control references
   --remediate          Generate remediate.sh from current findings
@@ -175,6 +179,10 @@ EOF
             ;;
     esac
 done
+
+if $GENERATE_JSON_V2 && [ -n "$REMOTE_HOST$PENTEST_REMOTE_HOST" ]; then
+    echo "[WARN] --json-v2 works for local runs only, no v2 report from the remote host" >&2
+fi
 
 export QUIET NO_COLOR PENTEST_TARGET PENTEST_WAN PENTEST_RESOLVE_IP OFFLINE
 
@@ -270,15 +278,21 @@ FINDINGS_FILE=$(umask 077; mktemp /tmp/anzen_findings.XXXXXX)
 # Per-module run time, "MODULE<TAB>SECONDS" (summary and JSON report)
 TIMES_FILE="${FINDINGS_FILE}.times"
 export FINDINGS_FILE TIMES_FILE
-trap 'rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "$TIMES_FILE"' EXIT
+trap 'rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "${FINDINGS_FILE}.meta" "$TIMES_FILE"' EXIT
+# Details for the v2 report: owner only, and never through an existing link
+( umask 077; set -C; : > "${FINDINGS_FILE}.meta" ) || exit 1
 
 # ── Load libraries ────────────────────────────────────────────────────────────
 source "$ANZEN_DIR/lib/os_detect.sh"
 source "$ANZEN_DIR/lib/http_probe.sh"
 source "$ANZEN_DIR/lib/output.sh"
+# shellcheck source=lib/finding.sh
+source "$ANZEN_DIR/lib/finding.sh"
 source "$ANZEN_DIR/lib/report_html.sh"
 source "$ANZEN_DIR/lib/report_txt.sh"
 source "$ANZEN_DIR/lib/report_json.sh"
+# shellcheck source=lib/report_json_v2.sh
+source "$ANZEN_DIR/lib/report_json_v2.sh"
 source "$ANZEN_DIR/lib/report_sarif.sh"
 source "$ANZEN_DIR/lib/report_csv.sh"
 source "$ANZEN_DIR/lib/controls.sh"
@@ -470,6 +484,7 @@ _run_module() {
     local name=$1 t0=$SECONDS
     local func="run_${name}_check"
     command -v "$func" &>/dev/null && _should_run "$name" || return 0
+    _f_module "$name"
     $func
     printf '%s\t%d\n' "$name" $(( SECONDS - t0 )) >> "$TIMES_FILE"
     return 0
@@ -478,7 +493,7 @@ _run_module() {
 # ── Run checks ────────────────────────────────────────────────────────────────
 if $PARALLEL; then
     PARALLEL_DIR=$(umask 077; mktemp -d /tmp/anzen_parallel.XXXXXX)
-    trap 'rm -rf "$PARALLEL_DIR" "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "$TIMES_FILE"' EXIT
+    trap 'rm -rf "$PARALLEL_DIR" "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "${FINDINGS_FILE}.meta" "$TIMES_FILE"' EXIT
 
     for mod in "${ALL_MODULES[@]}"; do
         _should_run "$mod" || continue
@@ -496,6 +511,8 @@ if $PARALLEL; then
         [ -f "$PARALLEL_DIR/${mod}.out" ] && cat "$PARALLEL_DIR/${mod}.out"
         # shellcheck disable=SC2031
         [ -f "$PARALLEL_DIR/${mod}.findings" ] && cat "$PARALLEL_DIR/${mod}.findings" >> "$FINDINGS_FILE"
+        # shellcheck disable=SC2031
+        [ -f "$PARALLEL_DIR/${mod}.findings.meta" ] && cat "$PARALLEL_DIR/${mod}.findings.meta" >> "${FINDINGS_FILE}.meta"
     done
 else
     for mod in "${ALL_MODULES[@]}"; do
@@ -545,7 +562,7 @@ mkdir -p "$REPORT_DIR"
 
 # Count enabled formats so --output= can be split across several of them
 _n_formats=0
-for _f in $GENERATE_HTML $GENERATE_TXT $GENERATE_JSON $GENERATE_SARIF $GENERATE_CSV; do
+for _f in $GENERATE_HTML $GENERATE_TXT $GENERATE_JSON $GENERATE_JSON_V2 $GENERATE_SARIF $GENERATE_CSV; do
     $_f && _n_formats=$((_n_formats + 1))
 done
 
@@ -584,6 +601,15 @@ if $GENERATE_JSON; then
     JSON_FILE=$(_report_path json)
     generate_json_report "$JSON_FILE"
     echo -e "${BOLD}${CYAN}  JSON      : $JSON_FILE${NC}"
+fi
+
+# ── JSON v2 ───────────────────────────────────────────────────────────────────
+if $GENERATE_JSON_V2; then
+    # Not anzen_*.json: --explain and the TUI read those as v1 reports
+    JSON_V2_FILE="$REPORT_DIR/anzen-v2_${TIMESTAMP}.json"
+    [ -n "$OUTPUT_FILE" ] && JSON_V2_FILE=$(_report_path v2.json)
+    generate_json_v2_report "$JSON_V2_FILE"
+    echo -e "${BOLD}${CYAN}  JSON v2   : $JSON_V2_FILE${NC}"
 fi
 
 # ── SARIF ─────────────────────────────────────────────────────────────────────

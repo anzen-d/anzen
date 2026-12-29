@@ -1,0 +1,297 @@
+# One line per check: which check a finding belongs to, how bad it is when the
+# check fails, and its title in the v2 report (docs/finding-v2.md).
+#
+# SECTION_REGEX<TAB>MESSAGE_REGEX<TAB>CHECK_ID<TAB>SEVERITY<TAB>TITLE<TAB>CIS_BENCHMARK
+# Regexes work as in controls.tsv: POSIX extended, case insensitive, the
+# section regex matches the whole section name, the message regex any part of
+# the message, and the first matching line wins: specific lines go first.
+#
+# CHECK_ID is module.topic.check. The OK, WARN and FAIL messages of one check
+# share it. A check can have several lines when several sections or messages
+# report it; severity, title and CIS_BENCHMARK are then the same on each line.
+#
+# SEVERITY is the impact when the check fails, not how sure or how loud the
+# check is (that is WARN or FAIL). Ask what an attacker gets, and what else is
+# needed first:
+#   critical  Rare. Somebody without an account gets control of the host, the
+#             cluster, a whole data store or its passwords with public
+#             methods, or this has already happened (known malware, a miner).
+#   high      One more step is needed for that: a local account, one stolen
+#             password, a container. Also: a main protection is missing
+#             (firewall, security updates, backups) or an unclear but serious
+#             sign of a break-in.
+#   medium    A layer of defence is missing or weak. It matters together with
+#             a second weakness, or it can stop a service or an investigation.
+#   low       Hardening, tidiness, information that helps an attacker a
+#             little, or a check that could not see everything.
+#
+# TITLE states the problem, also for a check that passes.
+#
+# CIS_BENCHMARK is name|version|section or "-". It names the section about the
+# same setting; the limits in anzen can differ, so a pass is not a statement
+# of compliance. "-" means: no section found, or not verified. Checked on
+# 2026-12-29 against public implementations of the benchmarks, not against the
+# benchmark documents themselves:
+#   Ubuntu      ComplianceAsCode/content, controls/cis_ubuntu2404.yml (also
+#               used for other distributions: section numbers differ there)
+#   Docker      docker/docker-bench-security, tests/*.sh
+#   Kubernetes  aquasecurity/kube-bench, cfg/cis-2.0
+# The [CIS x.y] tags inside older container and Kubernetes messages come from
+# other benchmark versions; they stay because the finding ID depends on them.
+# ── SSH ──────────────────────────────────────────────────────────────────────
+SSH Configuration|Container Security	sign of sshole exploitation	ssh.sshole.exploited	critical	Password logins to accounts without a password: sign of a break-in	-
+SSH Configuration|Container Security	lacks the sshole fix	ssh.sshole.unpatched	medium	OpenSSH lacks the SSHole fix	-
+SSH Configuration|Container Security	sshole	ssh.sshole.bypass	critical	SSH password check can be bypassed (SSHole)	-
+SSH Configuration	^ssh (on default port|port |on non-default)	ssh.daemon.port	low	SSH port is the default or can be taken by any user	-
+SSH Configuration	^permitrootlogin	ssh.daemon.root_login	high	Root can log in over SSH	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.20
+SSH Configuration	^passwordauthentication	ssh.daemon.password_authentication	medium	SSH accepts passwords	-
+SSH Configuration	^permitemptypasswords	ssh.daemon.empty_passwords	high	SSH accepts empty passwords	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.19
+SSH Configuration	^x11forwarding	ssh.daemon.x11_forwarding	low	X11 forwarding is on	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.8
+SSH Configuration	^allowtcpforwarding	ssh.daemon.tcp_forwarding	low	SSH users can tunnel past the firewall	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.8
+SSH Configuration	^allowagentforwarding	ssh.daemon.agent_forwarding	low	SSH agent forwarding is on	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.8
+SSH Configuration	^permittunnel	ssh.daemon.tunnel	medium	SSH users can create a VPN tunnel	-
+SSH Configuration	^gatewayports	ssh.daemon.gateway_ports	medium	SSH port forwards can listen on all interfaces	-
+SSH Configuration	^permituserenvironment	ssh.daemon.user_environment	medium	SSH users can set environment variables for their session	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.21
+SSH Configuration	^hostbasedauthentication	ssh.daemon.hostbased_authentication	medium	SSH trusts logins by client host	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.10
+SSH Configuration	^ignorerhosts	ssh.daemon.rhosts	low	SSH honours .rhosts files	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.11
+SSH Configuration	^maxauthtries	ssh.daemon.max_auth_tries	low	SSH allows many login attempts per connection	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.16
+SSH Configuration	^ssh protocol	ssh.daemon.protocol	high	SSH protocol 1 is enabled	-
+SSH Configuration	^clientaliveinterval	ssh.daemon.idle_timeout	low	Idle SSH sessions stay open	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.7
+SSH Configuration	^logingracetime	ssh.daemon.login_grace_time	low	SSH waits long for a login	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.13
+SSH Configuration	^usedns	ssh.daemon.use_dns	low	SSH does a DNS lookup on every login	-
+SSH Configuration	^allow(users|groups)	ssh.daemon.allowed_users	low	SSH logins are not limited to named users or groups	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.4
+SSH Configuration	weak ciphers|explicitly configured	ssh.crypto.ciphers	medium	SSH allows weak ciphers	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.6
+SSH Configuration	weak macs	ssh.crypto.macs	low	SSH allows weak MAC algorithms	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.15
+SSH Configuration	^loose permissions on	ssh.keys.authorized_keys_permissions	medium	authorized_keys file has loose permissions	-
+# ── Users and logins ─────────────────────────────────────────────────────────
+Users & Sudo	nopasswd: all|^no nopasswd	users.sudo.nopasswd	high	sudo gives full root without a password	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.2.4
+Users & Sudo	nopasswd sudo rules	users.sudo.nopasswd_limited	medium	Some sudo rules need no password	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.2.4
+Users & Sudo	^sudo logging	users.sudo.logging	low	sudo does not write its own log	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.2.3
+Users & Sudo	uid 0	users.accounts.uid0	high	An account other than root has UID 0	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.4.2.1
+Users & Sudo	no/locked password|empty passwords	users.accounts.empty_password	high	Login account without a password	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|7.2.2
+Users & Sudo	world-writable home	users.home.world_writable	high	Home directory that everyone can write to	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|7.2.9
+Users & Sudo	^insecure legacy file	users.home.legacy_files	medium	Legacy login file in a home directory	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|7.2.10
+Users & Sudo	^pass_max_days	users.password.max_age	low	Passwords do not expire	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.4.1.1
+Account Expiry	password (that never expires|expiry configured)	users.password.max_age	low	Passwords do not expire	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.4.1.1
+Users & Sudo	^password minimum length|^pwquality	users.password.min_length	medium	Short passwords are allowed	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.3.3.2.2
+PAM Account Lockout	pam.*(configured|lockout)	users.login.lockout	medium	Accounts are not locked after failed logins	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.3.3.1.1
+Recent Logins	failed login attempts	logins.failures.count	medium	Many failed logins	-
+Cron Jobs	^root crontab	logins.cron.root_crontab	low	Root crontab has entries to review	-
+Cron Jobs	^cron file writable	files.cron.writable	high	Cron file that others can change	-
+# ── Files ────────────────────────────────────────────────────────────────────
+World-Writable Files	world-writable cron	files.cron.writable	high	Cron file that others can change	-
+World-Writable Files	scan capped	files.world_writable.scan_limit	low	World-writable scan stopped at its limit	-
+World-Writable Files	world-writable file	files.world_writable.file	medium	File that everyone can write to	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|7.1.11
+File Permissions	^/etc/passwd	files.permissions.passwd	high	/etc/passwd has loose permissions	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|7.1.1
+File Permissions	^/etc/shadow	files.permissions.shadow	high	/etc/shadow has loose permissions	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|7.1.5
+File Permissions	^/etc/group	files.permissions.group	high	/etc/group has loose permissions	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|7.1.3
+File Permissions	^/etc/gshadow	files.permissions.gshadow	high	/etc/gshadow has loose permissions	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|7.1.7
+File Permissions	^/etc/sudoers	files.permissions.sudoers	high	/etc/sudoers has loose permissions	-
+File Permissions	^/boot/grub	files.permissions.grub_cfg	medium	Boot loader configuration has loose permissions	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|1.4.2
+File Permissions	^/etc/ssh/sshd_config	files.permissions.sshd_config	medium	sshd_config has loose permissions	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.1
+SUID / SGID Binaries	unexpected suid/sgid	files.suid.unexpected	medium	Unexpected SUID or SGID program	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|7.1.13
+PATH Security	^empty entry|^current directory|world-writable (or unsafe )?director	path.search.unsafe_directory	high	PATH has a directory where others can place programs	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.4.2.5
+PATH Security	^group-writable	path.search.group_writable	medium	PATH has a directory that a group can write to	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.4.2.5
+PATH Security	path injection|path manipulation	path.profile.injection	medium	A login script adds an unsafe PATH entry	-
+PATH Security	ld\.so\.preload	compromise.preload.ld_so_preload	high	A library is loaded into every program	-
+PATH Security	^ld_preload	path.environment.ld_preload	high	LD_PRELOAD is set	-
+PATH Security	^ld_library_path	path.environment.ld_library_path	medium	LD_LIBRARY_PATH is set	-
+PATH Security	binar(y|ies) in path	path.binaries.owner	high	Program in PATH that a normal user owns	-
+Secrets & Credentials	private keys?	secrets.keys.permissions	high	Private key that others can read	-
+Secrets & Credentials	\.env files? found	secrets.files.env	medium	.env file with possible secrets	-
+Secrets & Credentials	^aws credentials	secrets.files.aws	high	AWS credentials that others can read	-
+Secrets & Credentials	^\.netrc	secrets.files.netrc	medium	.netrc file with possible passwords	-
+Secrets & Credentials	hardcoded secret	secrets.files.hardcoded	medium	Possible secret in a configuration file	-
+# ── Kernel and system ────────────────────────────────────────────────────────
+Kernel Hardening \(sysctl\)	^aslr	kernel.memory.aslr	medium	Address space randomisation is not full	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|1.5.1
+Kernel Hardening \(sysctl\)	^dmesg_restrict	kernel.memory.dmesg_restrict	low	Every user can read the kernel log	-
+Kernel Hardening \(sysctl\)	^kptr_restrict	kernel.memory.kptr_restrict	low	Kernel addresses are visible	-
+Kernel Hardening \(sysctl\)	ebpf	kernel.memory.unprivileged_bpf	medium	Every user can load eBPF programs	-
+Kernel Hardening \(sysctl\)	ptrace	kernel.memory.ptrace_scope	medium	Processes can read each other's memory	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|1.5.2
+Kernel Hardening \(sysctl\)	suid_dumpable|suid core dumps	kernel.memory.suid_dumpable	medium	SUID programs can write core dumps	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|1.5.3
+Kernel Hardening \(sysctl\)	ldisc|line-discipline	kernel.modules.ldisc_autoload	low	Every user can load TTY line-discipline modules	-
+Kernel Hardening \(sysctl\)|Kernel Modules	^kexec	kernel.modules.kexec	low	A running kernel can be replaced with kexec	-
+Kernel Hardening \(sysctl\)	^protected symlinks	kernel.files.protected_symlinks	medium	Symlink protection is off	-
+Kernel Hardening \(sysctl\)	^protected hardlinks	kernel.files.protected_hardlinks	medium	Hard link protection is off	-
+Kernel Hardening \(sysctl\)|Network \(Advanced\)	syn cookies	kernel.network.syn_cookies	medium	SYN flood protection is off	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|3.3.10
+Kernel Hardening \(sysctl\)	^log martian	kernel.network.log_martians	low	Packets with impossible addresses are not logged	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|3.3.9
+Kernel Hardening \(sysctl\)|Network \(Advanced\)	^reverse path filtering	kernel.network.rp_filter	medium	Spoofed source addresses are not filtered	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|3.3.7
+Kernel Hardening \(sysctl\)	^sending icmp redirects	kernel.network.send_redirects	low	The host sends ICMP redirects	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|3.3.2
+Kernel Hardening \(sysctl\)|Network \(Advanced\)	^icmp redirects	kernel.network.accept_redirects	medium	The host accepts ICMP redirects	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|3.3.5
+Kernel Hardening \(sysctl\)|Network \(Advanced\)	source routing	kernel.network.source_routing	medium	The host accepts source-routed packets	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|3.3.8
+Kernel Hardening \(sysctl\)	^ignore icmp broadcasts	kernel.network.icmp_broadcasts	low	The host answers broadcast pings	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|3.3.4
+Kernel Hardening \(sysctl\)|Network \(Advanced\)	^ip(v4|v6)? forwarding	kernel.network.ip_forwarding	low	The host forwards packets	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|3.3.1
+MAC Framework.*	apparmor|selinux	kernel.mac.active	medium	No mandatory access control (AppArmor or SELinux)	-
+Kernel Modules	page-cache root exploits	kernel.modules.page_cache_exploits	high	Modules behind the page-cache root exploits can be loaded	-
+Kernel Modules	module loading disabled	kernel.modules.loading	low	Kernel modules can still be loaded	-
+Kernel Modules	usb-storage	kernel.modules.usb_storage	low	USB storage is allowed	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|1.1.1.9
+Kernel Modules	network protocol	kernel.modules.uncommon_protocols	low	Uncommon network protocols can be loaded	-
+Kernel Modules	unneeded kernel module|no risky kernel modules	kernel.modules.unneeded	low	Unneeded kernel module is loaded	-
+System Information	reboot|^running kernel	system.reboot.pending	medium	A reboot is needed to finish an update	-
+System Information	^/tmp	system.tmp.permissions	medium	/tmp has wrong permissions	-
+System Information	^memory:	system.memory.usage	low	Memory is nearly full	-
+System Information	^disk	system.disk.usage	medium	Disk is nearly full	-
+System Information	^running services	system.services.count	low	Many services are running	-
+Systemd Hardening	hardening	systemd.service.sandbox	low	Service runs without systemd sandboxing	-
+Systemd Hardening	running as root	systemd.service.root_user	low	Service runs as root	-
+Compilers & Dev Tools	suid bits? on	compiler.tools.suid	high	Development tool with the SUID bit	-
+Compilers & Dev Tools	compiler/build tools|^no compilers	compiler.tools.build	low	Compilers are installed	-
+Compilers & Dev Tools	offensive security tools	compiler.tools.offensive	medium	Attack tools are installed	-
+Compilers & Dev Tools	packet capture tools	compiler.tools.packet_capture	low	Packet capture tools are installed	-
+Compilers & Dev Tools	interpreters? in	compiler.tools.temp_interpreter	medium	Interpreter in a temporary directory	-
+Audit Daemon	rules	audit.auditd.rules	medium	auditd has no rules	-
+Audit Daemon	auditd	audit.auditd.running	medium	auditd is not running	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|6.2.1.2
+Time Synchronization	timesyncd|chrony|ntp	audit.time.synchronized	medium	The clock is not synchronised	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|2.3.1.1
+TCP Wrappers	hosts\.deny	audit.wrappers.hosts_deny	low	TCP Wrappers deny nothing	-
+Rootkit Scanners	rkhunter|chkrootkit|rootkit scanner	audit.rootkit.scanner	low	No rootkit scanner in use	-
+# ── Updates and vulnerabilities ──────────────────────────────────────────────
+Package Updates	security updates pending|up to date	packages.updates.security	high	Security updates are missing	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|1.2.2.1
+Package Updates	updates pending	packages.updates.other	low	Updates without a security flag are missing	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|1.2.2.1
+Package Updates	updates available	packages.updates.unclassified	medium	Updates are missing, security or not is unknown	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|1.2.2.1
+Package Updates	lists are stale	packages.updates.stale_lists	low	Package lists are old	-
+Package Updates	unattended-upgrades|dnf-automatic	packages.updates.automatic	medium	Automatic security updates are off	-
+Package Updates	cve\(?s	packages.vulnerabilities.debsecan	medium	Installed packages have known vulnerabilities	-
+Vulnerabilities \(host\)	^no .*cves with a fix	cve.package.critical	high	Package with a critical vulnerability	-
+Vulnerabilities .*	cve scan failed	cve.scan.completed	medium	The vulnerability scan did not finish	-
+Vulnerabilities .*	: actively exploited	cve.package.exploited	critical	Package with a vulnerability that attackers use now	-
+Vulnerabilities .*	: [0-9]+ critical	cve.package.critical	high	Package with a critical vulnerability	-
+Vulnerabilities .*	: [0-9]+ (high|medium|low|unknown)	cve.package.vulnerable	medium	Package with a known vulnerability	-
+Container Images	^unpinned image tag	container.images.unpinned	low	Container image without a fixed version	-
+Container Images	older image than|newer image published|running image\(s\)	container.images.outdated	medium	Container runs an outdated image	CIS Docker Benchmark|1.6.0|5.28
+Container Images	days old	container.images.age	low	Container image is old	-
+# ── Network and services ─────────────────────────────────────────────────────
+Firewall	ufw|firewall|nftables|iptables	network.firewall.active	high	No active firewall	-
+Open Ports & Services	^large number	network.ports.count	low	Many ports are open	-
+Open Ports & Services	another service answers	network.ports.other_service	low	Well-known port used by another program	-
+Open Ports & Services	^high-risk port	network.ports.high_risk	high	High-risk service open to the network	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|2.1.22
+Open Ports & Services	^rpc portmapper	network.ports.rpcbind	low	RPC portmapper open to the network	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|2.1.12
+Network \(Advanced\)	promiscuous	network.interfaces.promiscuous	medium	Network interface reads all traffic	-
+Network \(Advanced\)	ipv6 privacy	network.interfaces.ipv6_privacy	low	IPv6 privacy addresses are off	-
+Network \(Advanced\)	tunnel interfaces	network.interfaces.tunnel	low	Tunnel interface is present	-
+Network \(Advanced\)	listening on all interfaces	network.ports.all_interfaces	low	Service listens on all interfaces	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|2.1.22
+Intrusion Prevention	fail2ban|crowdsec	services.intrusion_prevention.active	medium	No intrusion prevention (fail2ban or CrowdSec)	-
+Database Exposure	(without a password|without authentication|accepts the default).*local only	database.access.no_login_local	medium	Data service without a login, reachable from this host	-
+Database Exposure	without a password|without authentication|accepts the default	database.access.no_login	critical	Data service without a login, open to the network	-
+Database Exposure	^postgresql	database.postgresql.exposed	medium	PostgreSQL is open to the network	-
+Database Exposure	^pg_hba	database.postgresql.trust_auth	high	PostgreSQL accepts logins without a password	-
+Database Exposure	^redis	database.redis.exposed	high	Redis is open to the network	-
+Database Exposure	^memcached	database.memcached.exposed	high	Memcached is open to the network	-
+Database Exposure	^mongodb.*authorization enabled	database.mongodb.exposed	medium	MongoDB is open to the network	-
+Database Exposure	^mongodb	database.mongodb.no_authorization	high	MongoDB is open to the network, login not confirmed	-
+Database Exposure	^mysql	database.mysql.exposed	medium	MySQL or MariaDB is open to the network	-
+Samba / SMB	guest	services.samba.guest_share	high	Samba share open to guests	-
+Samba / SMB	is listening	services.samba.listening	medium	Samba is running	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|2.1.14
+# ── TLS ──────────────────────────────────────────────────────────────────────
+TLS Certificates	-bit rsa key	tls.certificate.weak_key	medium	Certificate with a short key	-
+TLS Certificates	certificate signed with	tls.certificate.weak_signature	medium	Certificate with a weak signature	-
+TLS Certificates	subject alternative name	tls.certificate.missing_san	low	Certificate without a Subject Alternative Name	-
+Certificate Expiry \(remote\)	^no tls certificate	tls.certificate.unreachable	low	Certificate could not be read	-
+TLS Certificates|Certificate Expiry \(remote\)|Pentest External.*TLS/SSL.*	^(tls )?cert(ificate)? .*(expire|valid)	tls.certificate.expiry	medium	Certificate is expired or about to expire	-
+TLS Certificates|Pentest External.*TLS/SSL.*	weak tls protocol|tlsv1\.0 accepted	tls.protocol.legacy	medium	Old TLS version is accepted	-
+Pentest External.*TLS/SSL.*	weak ciphers? accepted	tls.protocol.weak_cipher	medium	Weak TLS cipher is accepted	-
+Trust Stores	distrusted (ca )?certificate	tls.truststore.distrusted_ca	high	A distrusted CA certificate is trusted	-
+# ── Attack surface (pentest modules) ─────────────────────────────────────────
+Pentest External.*Port Scan.*	proxied web app	pentest.ports.web_app	low	Web application on a high-risk port	-
+Pentest External.*Port Scan.*	^high-risk port|^elasticsearch	pentest.ports.high_risk	high	High-risk port reachable from outside	-
+Pentest External.*WAN Exposure.*	high-risk port	pentest.ports.wan_exposed	high	High-risk port reachable from the internet	-
+Pentest External.*Recon.*	^forced ip|^dns (overridden|resolves)|could not (resolve|detect)	pentest.recon.public_view	low	The scan did not see the target as the internet does	-
+Pentest External.*Recon.*	^(no )?spf record	pentest.email.spf	medium	Domain without an SPF record	-
+Pentest External.*Recon.*	dmarc	pentest.email.dmarc	medium	Domain without an enforced DMARC policy	-
+Pentest External.*Recon.*	zone transfer	pentest.dns.zone_transfer	medium	Name server gives away the whole zone	-
+Pentest.*Service Banners	banner discloses	pentest.disclosure.version	low	Service shows its version	-
+Pentest.*HTTP Security Headers.*	server header discloses|x-powered-by	pentest.disclosure.version	low	Service shows its version	-
+Pentest.*Information Disclosure	stack trace	pentest.disclosure.stack_trace	low	Error page shows internal details	-
+Pentest.*HTTP Security Headers.*	could not fetch	pentest.headers.fetched	low	HTTP headers could not be read	-
+Pentest.*HTTP Security Headers.*	strict-transport-security|hsts	pentest.headers.hsts	medium	Site does not enforce HTTPS (HSTS)	-
+Pentest.*HTTP Security Headers.*	x-content-type-options	pentest.headers.content_type_options	low	X-Content-Type-Options header is missing	-
+Pentest.*HTTP Security Headers.*	content-security-policy	pentest.headers.csp	medium	Content-Security-Policy header is missing	-
+Pentest.*HTTP Security Headers.*	referrer-policy	pentest.headers.referrer_policy	low	Referrer-Policy header is missing	-
+Pentest.*HTTP Security Headers.*	permissions-policy	pentest.headers.permissions_policy	low	Permissions-Policy header is missing	-
+Pentest.*(HTTP Security Headers.*|Clickjacking)	x-frame-options|clickjacking|frame-ancestors	pentest.headers.clickjacking	medium	Other sites can put the page in a frame	-
+Pentest.*HTTP Security Headers.*	missing (secure|httponly) flag	pentest.cookies.flags	medium	Cookie without the Secure or HttpOnly flag	-
+Pentest.*HTTP Security Headers.*	samesite	pentest.cookies.samesite	low	Cookie without the SameSite attribute	-
+Pentest.*Sensitive Paths	^secret content|^  ↳|^no sensitive content	pentest.paths.secret	critical	Web server gives out a file with secrets	-
+Pentest.*Local HTTP Exposure	^exposed sensitive path	pentest.paths.secret_local	high	Local web service gives out a file with secrets	-
+Pentest.*(Sensitive Paths|Local HTTP Exposure)	access-controlled path|^redirect on	pentest.paths.restricted	low	Sensitive path exists behind a login or redirect	-
+Pentest.*(Sensitive Paths|Local HTTP Exposure)	no secrets (detected|found)	pentest.paths.exposed	medium	Sensitive path is reachable	-
+Pentest.*CORS	with credentials|reflects|restricted	pentest.cors.any_origin	high	Any site can read answers of this site with the visitor's login	-
+Pentest.*CORS	wildcard	pentest.cors.wildcard	medium	Any site can read public answers of this site	-
+Pentest.*HTTP Methods	trace	pentest.methods.trace	low	HTTP TRACE is enabled	-
+Pentest.*HTTP Methods	^write methods	pentest.methods.write	medium	HTTP write methods are offered	-
+Pentest.*Open Redirect	open redirect	pentest.redirect.open	medium	Site redirects visitors to any address	-
+Pentest.*Local Host	another service answers	pentest.local.other_service	low	Well-known port used by another program	-
+Pentest.*Local Host	high-risk port|no unexpected open ports	pentest.local.high_risk_port	medium	High-risk port open on localhost	-
+# ── Signs of a break-in and changes ──────────────────────────────────────────
+Indicators of Compromise	^editor settings start	compromise.malware.editor_loader	high	Editor settings start a malware-like loader	-
+Indicators of Compromise	known malware	compromise.malware.indicator	critical	Known malware on this host	-
+Indicators of Compromise	preloads into every program|^no libraries preloaded	compromise.preload.ld_so_preload	high	A library is loaded into every program	-
+Indicators of Compromise	^process running from memory	compromise.process.memory_only	high	Program runs without a file on disk	-
+Indicators of Compromise	temp dirs?	compromise.process.temp_dir	high	Program runs from a temporary directory	-
+Indicators of Compromise	cryptominer	compromise.miner.process	critical	Cryptominer is running	-
+Indicators of Compromise	mining-pool port	compromise.miner.pool_connection	high	Connection to a mining pool port	-
+Indicators of Compromise	kernel module	compromise.kernel.hidden_module	high	Kernel module without a file on disk	-
+Changes Since Last Run	uid 0 account	drift.accounts.uid0	high	New account with UID 0	-
+Changes Since Last Run	^no new accounts	drift.system.changes	medium	The system changed since the last run	-
+Changes Since Last Run	login account|^account changed	drift.accounts.login	medium	New or changed login account	-
+Changes Since Last Run	ssh key for root	drift.keys.root	high	New SSH key for root	-
+Changes Since Last Run	ssh key for	drift.keys.user	medium	New SSH key for a user	-
+Changes Since Last Run	ld\.so\.preload	drift.preload.changed	high	The list of preloaded libraries changed	-
+Changes Since Last Run	^new (cron|sudoers) file|^new systemd unit|^changed since	drift.privileged_files.changed	medium	New or changed cron, sudoers or systemd file	-
+Changes Since Last Run	in a temp dir	drift.suid.temp_dir	high	New SUID program in a temporary directory	-
+Changes Since Last Run	suid/sgid	drift.suid.new	medium	New SUID or SGID program	-
+Changes Since Last Run	listening port	drift.ports.new	low	New listening port	-
+# ── Kubernetes, LXD and LXC (before the general container lines) ─────────────
+Container Security	^\[k8s\].*(anonymous access to the api|api server (requires|responds))	k8s.api.anonymous_access	high	Kubernetes API answers without a login	CIS Kubernetes Benchmark|2.0|1.2.1
+Container Security	^\[k8s\].*cluster-admin binding	k8s.rbac.cluster_admin_binding	high	Unexpected cluster-admin binding	CIS Kubernetes Benchmark|2.0|5.1.1
+Container Security	^\[k8s\].*privileged pod	k8s.pods.privileged	high	Pod with a privileged container	CIS Kubernetes Benchmark|2.0|5.2.2
+Container Security	^\[k8s\].*(uses|using) hostnetwork	k8s.pods.host_network	medium	Pod uses the network of the host	CIS Kubernetes Benchmark|2.0|5.2.5
+Container Security	^\[k8s\].*(uses|using) hostpid	k8s.pods.host_pid	high	Pod sees the processes of the host	CIS Kubernetes Benchmark|2.0|5.2.3
+Container Security	^\[k8s\].*secrets (as env|exposed as env|in env)	k8s.pods.secrets_in_env	medium	Secrets in environment variables of a pod	CIS Kubernetes Benchmark|2.0|5.4.1
+Container Security	^\[k8s\].*(default sa token|default service account token)	k8s.service_accounts.default_token	medium	Pods get an API token by default	CIS Kubernetes Benchmark|2.0|5.1.5
+Container Security	^\[k8s\].*(network ?polic)	k8s.namespaces.network_policy	medium	Namespace without a network policy	CIS Kubernetes Benchmark|2.0|5.3.2
+Container Security	^\[k8s\].*pod security standard	k8s.namespaces.pod_security	medium	Namespace without a Pod Security Standard	CIS Kubernetes Benchmark|2.0|5.2.1
+Container Security	^\[k8s\].*etcd encryption	k8s.etcd.encryption_at_rest	medium	Kubernetes secrets may be stored unencrypted	CIS Kubernetes Benchmark|2.0|1.2.27
+Container Security	^\[lxd\] privileged|uid/gid mapping	lxd.containers.privileged	high	LXD or LXC container is privileged	-
+Container Security	^\[lxd\] nesting	lxd.containers.nesting	medium	LXD container can run containers	-
+Container Security	^\[lxc\].*apparmor	lxd.containers.apparmor	medium	LXC container without an AppArmor profile	-
+# ── Containers ───────────────────────────────────────────────────────────────
+Container Security	^docker socket	container.daemon.docker_socket	high	Everyone can use the Docker socket	CIS Docker Benchmark|1.6.0|3.16
+Container Security	^podman socket	container.daemon.podman_socket	high	Everyone can use the Podman socket	-
+Container Security	^containerd socket	container.daemon.containerd_socket	high	Everyone can use the containerd socket	CIS Docker Benchmark|1.6.0|3.24
+Container Security	^docker: no-new-privileges	container.daemon.no_new_privileges	low	Containers can gain new privileges	CIS Docker Benchmark|1.6.0|2.14
+Container Security	^docker: user(ns| namespace)	container.daemon.userns_remap	medium	Root in a container is root on the host	CIS Docker Benchmark|1.6.0|2.9
+Container Security	^docker: live-restore	container.daemon.live_restore	low	Containers stop when Docker restarts	CIS Docker Benchmark|1.6.0|2.15
+Container Security	authorization plugin	container.daemon.authz_bypass	high	Docker authorization plugin can be bypassed	-
+Container Security	content_trust	container.daemon.content_trust	low	Docker does not check image signatures	CIS Docker Benchmark|1.6.0|4.5
+Container Security	^podman running	container.daemon.podman_rootful	low	Podman runs as root	-
+Container Security	systemdcgroup	container.daemon.systemd_cgroup	low	containerd does not use the systemd cgroup driver	-
+Docker & Containers|Container Security	privileged containers?	container.runtime.privileged	high	Privileged container	CIS Docker Benchmark|1.6.0|5.5
+Docker & Containers	in '(docker|microk8s)' group	container.daemon.group_members	high	User can become root through the container service	CIS Docker Benchmark|1.6.0|1.1.2
+Docker & Containers|Container Security	using host network|--network=host|on host network	container.runtime.host_network	medium	Container uses the network of the host	CIS Docker Benchmark|1.6.0|5.10
+Container Security	running as root	container.runtime.root_user	medium	Container process runs as root	CIS Docker Benchmark|1.6.0|4.1
+Container Security	sensitive (path|host paths)	container.runtime.host_mount	high	Container can change the host through a mount	CIS Docker Benchmark|1.6.0|5.6
+Container Security	pid(/ipc)? namespace	container.runtime.host_pid	high	Container sees the processes of the host	CIS Docker Benchmark|1.6.0|5.16
+Container Security	ipc namespace	container.runtime.host_ipc	medium	Container shares memory with the host	CIS Docker Benchmark|1.6.0|5.17
+Container Security	seccomp	container.runtime.seccomp	medium	Container without a seccomp profile	CIS Docker Benchmark|1.6.0|5.22
+Container Security	apparmor	container.runtime.apparmor	medium	Container without AppArmor	CIS Docker Benchmark|1.6.0|5.2
+Container Security	powerful capabilities	container.runtime.powerful_capabilities	medium	Container with powerful extra capabilities	CIS Docker Benchmark|1.6.0|5.4
+Container Security	capabilities	container.runtime.escape_capabilities	high	Container capability that allows control of the host	CIS Docker Benchmark|1.6.0|5.4
+Container Security	secrets in (container )?environment	container.runtime.secrets_in_env	medium	Secrets in environment variables of a container	-
+Container Security	on all interfaces	container.runtime.published_ports	medium	Published port goes around the firewall	CIS Docker Benchmark|1.6.0|5.14
+Container Security	no memory limit	container.runtime.memory_limit	low	Container without a memory limit	CIS Docker Benchmark|1.6.0|5.11
+# ── Plugins ──────────────────────────────────────────────────────────────────
+Backup Age	is not path:max_days	backup.settings.valid	low	Backup check setting is wrong	-
+Backup Age	backup	backup.files.age	high	Backup is missing or too old	-
+Nginx Proxy Manager	^no proxy hosts	npm.data.readable	low	Proxy hosts could not be read	-
+Nginx Proxy Manager	access list|access control	npm.hosts.access_control	medium	Proxy host is open to everyone	-
+Nginx Proxy Manager	plain http only|force https	npm.hosts.https	medium	Proxy host allows plain HTTP	-
+Nginx Proxy Manager	admin ui	npm.admin.exposed	medium	Admin page is open to the network	-
+Proxmox VE	cannot read the proxmox ve api	proxmox.api.readable	medium	Proxmox VE could not be checked	-
+Proxmox VE	second factor	proxmox.users.second_factor	high	Proxmox VE login without a second factor	-
+Proxmox VE	api token	proxmox.users.token_privileges	medium	API token has all rights of its user	-
+Proxmox VE	client address	proxmox.network.web_interface	medium	Proxmox VE web interface is open to every address	-
+Proxmox VE	firewall (is )?(on|off)	proxmox.network.firewall	medium	Proxmox VE firewall is off	-
+Proxmox VE	backup job	proxmox.backup.job	medium	Guest without a backup job	-
+Proxmox VE	is privileged	proxmox.containers.privileged	high	Proxmox VE container is privileged	-
+Proxmox VE	active subscription	proxmox.updates.subscription	medium	Proxmox VE updates fail without a subscription	-
+Proxmox VE	^apt repository	proxmox.updates.repository	low	APT repository has a warning	-
