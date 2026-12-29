@@ -15,6 +15,10 @@
     Run only these modules (repeatable / comma-separated).
 .PARAMETER Json
     Write a JSON report (reports\anzen_<timestamp>.json, or -Output).
+.PARAMETER JsonV2
+    Write a JSON report in the v2 format, with severity, evidence and ISO 27001 /
+    NIS2 references per finding (reports\anzen-v2_<timestamp>.json, or -Output).
+    See docs/finding-v2.md.
 .PARAMETER Html
     Write an HTML report (reports\anzen_<timestamp>.html, or -Output).
 .PARAMETER Txt
@@ -25,7 +29,7 @@
     Write the findings as CSV, with NIST SP 800-53 / CIS Controls references.
 .PARAMETER Output
     Report path. With several formats the extension is swapped per format
-    (out.json -> out.html, out.txt, out.sarif.json). Alone it means -Json.
+    (out.json -> out.html, out.txt, out.sarif.json, out.v2.json). Alone it means -Json.
 .PARAMETER History
     Save the run as <History>\<host>\<UTC timestamp>.json (the anzen history layout).
 .PARAMETER AcceptFile
@@ -60,6 +64,7 @@
 param(
     [string[]]$Check = @(),
     [switch]$Json,
+    [switch]$JsonV2,
     [switch]$Html,
     [switch]$Txt,
     [switch]$Sarif,
@@ -127,7 +132,39 @@ function Import-AcceptFile([string]$Path) {
     }
 }
 
-function Add-Finding([string]$Level, [string]$Message, [string]$Remedy = '') {
+# Details of the next finding for the v2 report (docs/finding-v2.md): a check calls
+# these before Ok/Info/Warn/Fail, and Add-Finding stores and clears them
+$script:Module = 'anzen'
+function Clear-Detail { $script:NextResource = $null; $script:NextEvidence = @() }
+Clear-Detail
+
+# One short line: control characters become spaces, as in lib/finding.sh
+function ConvertTo-DetailText([string]$s) {
+    if ($s.Length -gt 1000) { $s = $s.Substring(0, 1000) + ' [truncated]' }
+    return $s -replace '[\x00-\x1f\x7f]', ' '
+}
+
+# What the finding is about; default: the host
+function Resource([string]$Type, [string]$Name) {
+    $script:NextResource = [ordered]@{ type = $Type; name = (ConvertTo-DetailText $Name) }
+}
+
+# What was seen; repeatable. Default: the message of the finding
+function Evidence([string]$Source, [string]$Value, [string]$Type = 'command', [switch]$Redacted) {
+    if ($Redacted) { $Value = '[redacted]' }
+    $script:NextEvidence += [ordered]@{ type = $Type; source = (ConvertTo-DetailText $Source); value = (ConvertTo-DetailText $Value); redacted = [bool]$Redacted }
+}
+
+# Registry value as evidence. Never for a value that holds a secret
+function RegEvidence([string]$Path, [string]$Name) {
+    $v = Get-RegValue $Path $Name
+    Evidence "Get-ItemPropertyValue $(ConvertTo-PsLiteral $Path) $Name" $(if ($null -eq $v) { '(not set or not readable)' } else { "$v" })
+}
+
+# $Status replaces the v2 status that follows from the level: "error" when the check
+# could not run, which is never a pass. An INFO without it is not in the v2 report
+function Add-Finding([string]$Level, [string]$Message, [string]$Remedy = '',
+                     [ValidateSet('', 'error', 'manual', 'not_applicable', 'accepted')][string]$Status = '') {
     $msg = $Message -replace "[`t`r`n]", ' '
     $id = Get-FindingId $script:Section $msg
     $shown = $msg
@@ -135,7 +172,7 @@ function Add-Finding([string]$Level, [string]$Message, [string]$Remedy = '') {
         $acc = $script:Accepted[$id]
         if ($acc) {
             if ($acc.Until -ge (Get-Date -Format 'yyyy-MM-dd')) {
-                $Level = 'INFO'
+                $Level = 'INFO'; $Status = 'accepted'
                 $shown = "$msg [accepted until $($acc.Until): $($acc.Reason)]"
             } else {
                 $shown = "$msg [acceptance expired $($acc.Until): $($acc.Reason)]"
@@ -143,7 +180,10 @@ function Add-Finding([string]$Level, [string]$Message, [string]$Remedy = '') {
         }
     }
     $script:Findings.Add([pscustomobject]@{
-        id = $id; level = $Level; section = $script:Section; message = $shown; remedy = $Remedy })
+        id = $id; level = $Level; section = $script:Section; message = $shown; remedy = $Remedy
+        status = $(if ($Status) { $Status } elseif ($Level -eq 'OK') { 'pass' } elseif ($Level -ne 'INFO') { 'fail' } else { '' })
+        module = $script:Module; resource = $script:NextResource; evidence = $script:NextEvidence })
+    Clear-Detail
 
     if ($Level -eq 'INFO' -and $Quiet) { return }
     $color = @{ FAIL = 'Red'; WARN = 'Yellow'; OK = 'Green'; INFO = 'Cyan' }[$Level]
@@ -152,9 +192,9 @@ function Add-Finding([string]$Level, [string]$Message, [string]$Remedy = '') {
     Write-Host " $shown"
 }
 
-function Ok([string]$m)                     { Add-Finding 'OK'   $m }
-function Info([string]$m)                   { Add-Finding 'INFO' $m }
-function Warn([string]$m, [string]$r = '')  { Add-Finding 'WARN' $m $r }
+function Ok([string]$m, [string]$Status = '')    { Add-Finding 'OK'   $m '' $Status }
+function Info([string]$m, [string]$Status = '')  { Add-Finding 'INFO' $m '' $Status }
+function Warn([string]$m, [string]$r = '', [string]$Status = '')  { Add-Finding 'WARN' $m $r $Status }
 function Fail([string]$m, [string]$r = '')  { Add-Finding 'FAIL' $m $r }
 
 function Section([string]$Name) {
@@ -203,9 +243,12 @@ function Get-ExePath([string]$CommandLine) {
 # Everyone, Authenticated Users, Users, INTERACTIVE
 $script:LowPrivSids = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545', 'S-1-5-4')
 
+# Paths whose permissions or contents could not be read: "nothing found" is then no pass
+$script:Unreadable = New-Object System.Collections.Generic.List[string]
+
 # True when a non-admin group may change the file (or create files in the folder)
 function Test-UserWritable([string]$Path, [switch]$Folder) {
-    try { $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop } catch { return $false }
+    try { $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop } catch { $script:Unreadable.Add($Path); return $false }
     $fsr = [Security.AccessControl.FileSystemRights]
     $mask = if ($Folder) { [int64]$fsr::CreateFiles } else {
         [int64]($fsr::WriteData -bor $fsr::AppendData -bor $fsr::ChangePermissions -bor $fsr::TakeOwnership) }
@@ -233,15 +276,18 @@ function Invoke-SystemCheck {
         if ($days -gt 45) {
             Warn "System not rebooted for $days days — updates may be pending activation" 'Restart-Computer'
         }
-    }
+    } else { Info 'Uptime and Windows version unavailable' -Status error }
     $pending = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
                (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
     if ($pending) { Warn 'Reboot required to finish installing updates' 'Restart-Computer' }
     else          { Ok 'No pending reboot' }
 
-    foreach ($d in Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue) {
+    $disks = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue)
+    if (-not $disks.Count) { Info 'Disk usage unavailable' -Status error }
+    foreach ($d in $disks) {
         if (-not $d.Size) { continue }
         $pct = [int](100 - ($d.FreeSpace * 100 / $d.Size))
+        Resource 'disk' $d.DeviceID
         if ($pct -ge 90)     { Fail "Disk $($d.DeviceID) $pct% used" 'cleanmgr /sageset:1 ; cleanmgr /sagerun:1' }
         elseif ($pct -ge 75) { Warn "Disk $($d.DeviceID) $pct% used" }
         else                 { Ok   "Disk $($d.DeviceID) $pct% used" }
@@ -287,16 +333,19 @@ function Invoke-UpdatesCheck {
         elseif ($age -gt 35) { Warn "Last update installed $age days ago ($($last.HotFixID))" 'Start-Process ms-settings:windowsupdate' }
         else                 { Ok   "Last update installed $age days ago ($($last.HotFixID))" }
     } else {
-        Warn 'No installed updates found (Get-HotFix)' 'Start-Process ms-settings:windowsupdate'
+        # An empty list is also what a failed query returns
+        Warn 'No installed updates found (Get-HotFix)' 'Start-Process ms-settings:windowsupdate' -Status error
     }
     $wu = Get-Service wuauserv -ErrorAction SilentlyContinue
     if ($wu -and $wu.StartType -eq 'Disabled') {
+        Resource 'service' 'wuauserv'
         Fail 'Windows Update service is disabled' 'Set-Service wuauserv -StartupType Manual'
     }
     # WSUS over plain HTTP: anyone on the path can inject an "update" that runs as SYSTEM
     $wsus = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
     $server = "$(Get-RegValue $wsus 'WUServer')"
     if ($server -and (Get-RegValue "$wsus\AU" 'UseWUServer') -eq 1) {
+        RegEvidence $wsus 'WUServer'
         if ($server -match '^http://') {
             Fail "Updates come from WSUS over plain HTTP ($server)" '# GPO: Specify intranet Microsoft update service location = https://<server>:8531 (WSUS with TLS)'
         } else { Ok "Updates come from WSUS over HTTPS ($server)" }
@@ -306,11 +355,11 @@ function Invoke-UpdatesCheck {
 function Invoke-DefenderCheck {
     Section 'Microsoft Defender'
     if (-not (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue)) {
-        Info 'Defender cmdlets not available — third-party antivirus? Verify it manually'
+        Info 'Defender cmdlets not available — third-party antivirus? Verify it manually' -Status manual
         return
     }
     try { $s = Get-MpComputerStatus -ErrorAction Stop } catch {
-        Warn "Defender status unavailable: $($_.Exception.Message)"; return
+        Warn "Defender status unavailable: $($_.Exception.Message)" -Status error; return
     }
     if ($s.AntivirusEnabled)          { Ok 'Antivirus enabled' }
     else                              { Fail 'Defender antivirus disabled' 'Set-MpPreference -DisableRealtimeMonitoring $false' }
@@ -327,7 +376,7 @@ function Invoke-DefenderCheck {
     $mode = $s | Select-Object -ExpandProperty AMRunningMode -ErrorAction SilentlyContinue
     if ($mode -and $mode -ne 'Normal') { return }
     $p = Get-MpPreference -ErrorAction SilentlyContinue
-    if (-not $p) { return }
+    if (-not $p) { Info 'Defender preferences unavailable' -Status error; return }
     $maps = $p | Select-Object -ExpandProperty MAPSReporting -ErrorAction SilentlyContinue
     if ($null -ne $maps) {
         if ([int]$maps -eq 0) { Warn 'Cloud-delivered protection off (MAPS reporting disabled)' 'Set-MpPreference -MAPSReporting Advanced' }
@@ -342,7 +391,8 @@ function Invoke-DefenderCheck {
     # "N/A: Must be an administrator to view exclusions" instead of the list.
     $all = 0
     foreach ($x in @($p | Select-Object -ExpandProperty ExclusionPath -ErrorAction SilentlyContinue)) {
-        if (-not $x -or "$x" -like 'N/A*') { continue }
+        if ("$x" -like 'N/A*') { Info 'Exclusions of Defender are not visible (needs elevation)' -Status error; continue }
+        if (-not $x) { continue }
         $all++
         $e = [Environment]::ExpandEnvironmentVariables("$x").TrimEnd('\')
         if ($e -match '^[A-Za-z]:$' -or $e -match '^[A-Za-z]:\\Users$' -or $e -match '\\(Temp|Tmp|Downloads|AppData)(\\|$)' -or $e -match '\\(Public|ProgramData)$') {
@@ -371,8 +421,10 @@ function Invoke-DefenderCheck {
 function Invoke-FirewallCheck {
     Section 'Windows Firewall'
     $profiles = Get-NetFirewallProfile -ErrorAction SilentlyContinue
-    if (-not $profiles) { Warn 'Firewall profiles unavailable (needs NetSecurity module)'; return }
+    if (-not $profiles) { Warn 'Firewall profiles unavailable (needs NetSecurity module)' -Status error; return }
     foreach ($p in $profiles) {
+        Resource 'firewall_profile' $p.Name
+        Evidence 'Get-NetFirewallProfile' "Enabled=$($p.Enabled) DefaultInboundAction=$($p.DefaultInboundAction)"
         if (-not $p.Enabled) {
             Fail "Firewall profile $($p.Name) disabled" "Set-NetFirewallProfile -Profile $($p.Name) -Enabled True"
         } elseif ($p.DefaultInboundAction -eq 'Allow') {
@@ -385,7 +437,7 @@ function Invoke-FirewallCheck {
     # Enabled inbound allow rules with no port, program or remote-address
     # limit open the whole host, whatever the default action says
     $rules = @(Get-NetFirewallRule -Direction Inbound -Action Allow -Enabled True -ErrorAction SilentlyContinue)
-    if (-not $rules) { return }
+    if (-not $rules) { Info 'Inbound allow rules of the firewall unavailable' -Status error; return }
     $ports = @{}; foreach ($f in @(Get-NetFirewallPortFilter -All -ErrorAction SilentlyContinue)) { $ports[$f.InstanceID] = $f }
     $addrs = @{}; foreach ($f in @(Get-NetFirewallAddressFilter -All -ErrorAction SilentlyContinue)) { $addrs[$f.InstanceID] = $f }
     $apps = @{};  foreach ($f in @(Get-NetFirewallApplicationFilter -All -ErrorAction SilentlyContinue)) { $apps[$f.InstanceID] = $f }
@@ -395,36 +447,41 @@ function Invoke-FirewallCheck {
         if (-not ($pf -and $af -and $ap)) { continue }
         if ("$($pf.Protocol)" -eq 'Any' -and "$($af.RemoteAddress)" -eq 'Any' -and "$($ap.Program)" -eq 'Any') {
             $any++
+            Resource 'firewall_rule' $r.Name
+            Evidence 'Get-NetFirewallRule' 'Direction=Inbound Action=Allow Protocol=Any RemoteAddress=Any Program=Any'
             Warn "Firewall rule '$($r.DisplayName)' allows any inbound traffic" "Disable-NetFirewallRule -Name $(ConvertTo-PsLiteral $r.Name)"
         }
     }
-    if (-not $any) { Ok "No inbound rule allows any traffic ($($rules.Count) allow rules)" }
+    # Without the filters no rule was compared
+    $st = if ($ports.Count -and $addrs.Count -and $apps.Count) { '' } else { 'error' }
+    if (-not $any) { Ok "No inbound rule allows any traffic ($($rules.Count) allow rules)" -Status $st }
 }
 
 function Invoke-AccountsCheck {
     Section 'Local Accounts'
     if (-not (Get-Command Get-LocalUser -ErrorAction SilentlyContinue)) {
-        Info 'LocalAccounts module not available — skipping'; return
+        Info 'LocalAccounts module not available — skipping' -Status error; return
     }
-    $guest = Get-LocalUser | Where-Object { $_.SID.Value -like '*-501' }
+    $users = @(Get-LocalUser)
+    $guest = $users | Where-Object { $_.SID.Value -like '*-501' }
     if ($guest -and $guest.Enabled) { Fail 'Guest account enabled' "Disable-LocalUser -SID $($guest.SID)" }
-    else                            { Ok 'Guest account disabled' }
-    $admin = Get-LocalUser | Where-Object { $_.SID.Value -like '*-500' }
-    if ($admin -and $admin.Enabled) { Warn "Built-in Administrator account '$($admin.Name)' enabled" "Disable-LocalUser -SID $($admin.SID)" }
+    else                            { Ok 'Guest account disabled' -Status $(if ($users.Count) { '' } else { 'error' }) }
+    $admin = $users | Where-Object { $_.SID.Value -like '*-500' }
+    if ($admin -and $admin.Enabled) { Resource 'user' $admin.Name; Warn "Built-in Administrator account '$($admin.Name)' enabled" "Disable-LocalUser -SID $($admin.SID)" }
 
-    foreach ($u in Get-LocalUser | Where-Object { $_.Enabled }) {
-        if (-not $u.PasswordRequired) { Fail "Account $($u.Name) does not require a password" "net user `"$($u.Name)`" /passwordreq:yes" }
+    foreach ($u in $users | Where-Object { $_.Enabled }) {
+        if (-not $u.PasswordRequired) { Resource 'user' $u.Name; Fail "Account $($u.Name) does not require a password" "net user `"$($u.Name)`" /passwordreq:yes" }
     }
     try {
         $members = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop)
         Info "Local Administrators: $(($members | ForEach-Object { $_.Name }) -join ', ')"
-        if ($members.Count -gt 3) { Warn "$($members.Count) members in local Administrators — review" 'lusrmgr.msc' }
-    } catch { Info 'Could not list local Administrators' }
+        if ($members.Count -gt 3) { Evidence 'Get-LocalGroupMember -SID S-1-5-32-544' (($members | ForEach-Object { $_.Name }) -join ', '); Warn "$($members.Count) members in local Administrators — review" 'lusrmgr.msc' }
+    } catch { Info 'Could not list local Administrators' -Status error }
 
     $al = Get-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' 'AutoAdminLogon'
     if ($al -eq '1') {
         $pw = Get-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' 'DefaultPassword'
-        if ($pw) { Fail 'Auto-logon enabled with a plain-text password in the registry' "Remove-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' DefaultPassword; Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' AutoAdminLogon 0" }
+        if ($pw) { Evidence 'Winlogon DefaultPassword' -Redacted; Fail 'Auto-logon enabled with a plain-text password in the registry' "Remove-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' DefaultPassword; Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' AutoAdminLogon 0" }
         else     { Warn 'Auto-logon enabled' "Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' AutoAdminLogon 0" }
     } else { Ok 'Auto-logon disabled' }
 }
@@ -436,6 +493,7 @@ function Invoke-PasswordPolicyCheck {
     $hello = 'HKLM:\SOFTWARE\Policies\Microsoft\PassportForWork\PINComplexity'
     $pin = Get-RegValue $hello 'MinimumPINLength'
     if ($null -ne $pin) {
+        RegEvidence $hello 'MinimumPINLength'
         if ([int]$pin -lt 6) { Warn "Windows Hello PIN minimum length ($pin) below 6" "Set-ItemProperty '$hello' MinimumPINLength 6" }
         else                 { Ok "Windows Hello PIN minimum length ($pin)" }
     }
@@ -445,9 +503,10 @@ function Invoke-PasswordPolicyCheck {
     }
 
     $out = net accounts 2>$null
-    if (-not $out) { Info 'net accounts unavailable'; return }
+    if (-not $out) { Info 'net accounts unavailable' -Status error; return }
     $minLen = ($out | Select-String 'Minimum password length' | ForEach-Object { ($_ -split ':')[-1].Trim() })
     $lock   = ($out | Select-String 'Lockout threshold'       | ForEach-Object { ($_ -split ':')[-1].Trim() })
+    if (-not $minLen -and -not $lock) { Info 'Password policy could not be read from net accounts (Windows display language?)' -Status error }
     if ($minLen -match '^\d+$') {
         if ([int]$minLen -lt 8)       { Fail "Minimum password length $minLen" 'net accounts /minpwlen:12' }
         elseif ([int]$minLen -lt 12)  { Warn "Minimum password length $minLen (12+ recommended)" 'net accounts /minpwlen:12' }
@@ -460,12 +519,14 @@ function Invoke-PasswordPolicyCheck {
 function Invoke-UacCheck {
     Section 'User Account Control'
     $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+    RegEvidence $key 'EnableLUA'
     if ((Get-RegValue $key 'EnableLUA') -eq 0) {
         Fail 'UAC disabled (EnableLUA=0)' "Set-ItemProperty '$key' EnableLUA 1   # reboot required"
     } else { Ok 'UAC enabled' }
     $c = Get-RegValue $key 'ConsentPromptBehaviorAdmin'
-    if ($c -eq 0) { Fail 'UAC elevates administrators without prompting' "Set-ItemProperty '$key' ConsentPromptBehaviorAdmin 5" }
+    if ($c -eq 0) { RegEvidence $key 'ConsentPromptBehaviorAdmin'; Fail 'UAC elevates administrators without prompting' "Set-ItemProperty '$key' ConsentPromptBehaviorAdmin 5" }
     if ((Get-RegValue $key 'PromptOnSecureDesktop') -eq 0) {
+        RegEvidence $key 'PromptOnSecureDesktop'
         Warn 'UAC prompt not on the secure desktop' "Set-ItemProperty '$key' PromptOnSecureDesktop 1"
     }
 }
@@ -473,16 +534,20 @@ function Invoke-UacCheck {
 function Invoke-BitLockerCheck {
     Section 'BitLocker'
     if (-not (Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue)) {
-        Info 'BitLocker cmdlets not available (Home edition or not elevated)'; return
+        Info 'BitLocker cmdlets not available (Home edition or not elevated)' -Status error; return
     }
     try { $v = Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction Stop } catch {
-        Info "BitLocker status unavailable: $($_.Exception.Message)"; return
+        Info "BitLocker status unavailable: $($_.Exception.Message)" -Status error; return
     }
+    Resource 'disk' $v.MountPoint
+    Evidence 'Get-BitLockerVolume' "ProtectionStatus=$($v.ProtectionStatus) EncryptionMethod=$($v.EncryptionMethod)"
     if ($v.ProtectionStatus -eq 'On') { Ok "System drive $($v.MountPoint) encrypted ($($v.EncryptionMethod))" }
     else { Warn "System drive $($v.MountPoint) not protected by BitLocker" "Enable-BitLocker -MountPoint $env:SystemDrive -TpmProtector"; return }
     # Without a recovery password a TPM reset, firmware update or board swap locks the data out
     $types = @($v | Select-Object -ExpandProperty KeyProtector -ErrorAction SilentlyContinue |
         ForEach-Object { "$($_ | Select-Object -ExpandProperty KeyProtectorType -ErrorAction SilentlyContinue)" })
+    Resource 'disk' $v.MountPoint
+    Evidence 'Get-BitLockerVolume' "KeyProtectorType: $($types -join ', ')"
     if ($types -contains 'RecoveryPassword') {
         Ok 'BitLocker recovery password exists (keep a copy in AD, Entra ID or offline)'
     } else {
@@ -496,10 +561,10 @@ function Invoke-SmbCheck {
         $cc = Get-SmbClientConfiguration -ErrorAction Stop
         if ($cc.RequireSecuritySignature) { Ok 'SMB client requires signing' }
         else { Warn 'SMB client does not require signing' 'Set-SmbClientConfiguration -RequireSecuritySignature $true -Force' }
-    } catch { Info 'SMB client configuration unavailable' }
+    } catch { Info 'SMB client configuration unavailable' -Status error }
     $cfg = $null
     try { $cfg = Get-SmbServerConfiguration -ErrorAction Stop } catch { $cfg = $null }
-    if (-not $cfg) { Info 'SMB server configuration unavailable'; return }
+    if (-not $cfg) { Info 'SMB server configuration unavailable' -Status error; return }
     if ($cfg.EnableSMB1Protocol) { Fail 'SMBv1 server enabled' 'Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force' }
     else                         { Ok 'SMBv1 server disabled' }
     if (-not $cfg.RequireSecuritySignature) {
@@ -510,14 +575,18 @@ function Invoke-SmbCheck {
     $lsa = 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa'
     $srv = 'HKLM:\SYSTEM\CurrentControlSet\Services\LanManServer\Parameters'
     if ((Get-RegValue $srv 'RestrictNullSessAccess') -eq 0) {
+        RegEvidence $srv 'RestrictNullSessAccess'
         Fail 'SMB server allows null-session access to shares and named pipes' "Set-ItemProperty '$srv' RestrictNullSessAccess 1"
     }
     if ((Get-RegValue $lsa 'RestrictAnonymousSAM') -eq 0) {
+        RegEvidence $lsa 'RestrictAnonymousSAM'
         Fail 'Anonymous users can enumerate local accounts (RestrictAnonymousSAM=0)' "Set-ItemProperty '$lsa' RestrictAnonymousSAM 1"
     }
     if ((Get-RegValue $lsa 'EveryoneIncludesAnonymous') -eq 1) {
+        RegEvidence $lsa 'EveryoneIncludesAnonymous'
         Fail 'Anonymous users get Everyone permissions (EveryoneIncludesAnonymous=1)' "Set-ItemProperty '$lsa' EveryoneIncludesAnonymous 0"
     }
+    RegEvidence $lsa 'RestrictAnonymous'
     if ((Get-RegValue $lsa 'RestrictAnonymous') -ge 1) { Ok 'Anonymous enumeration of shares restricted' }
     else { Warn 'Anonymous users can enumerate shares (RestrictAnonymous=0)' "Set-ItemProperty '$lsa' RestrictAnonymous 1" }
     $nss = @(Get-RegValue $srv 'NullSessionShares' | Where-Object { $_ })
@@ -531,23 +600,31 @@ function Invoke-SmbCheck {
         try { $broad += ([Security.Principal.SecurityIdentifier]::new($sid)).Translate([Security.Principal.NTAccount]).Value } catch { $null = $_ }
     }
     $shares = @(Get-SmbShare -Special $false -ErrorAction SilentlyContinue)
-    $open = 0
+    $open = 0; $unread = @()
     foreach ($sh in $shares) {
-        foreach ($a in @(Get-SmbShareAccess -Name $sh.Name -ErrorAction SilentlyContinue)) {
+        $access = @(Get-SmbShareAccess -Name $sh.Name -ErrorAction SilentlyContinue)
+        if (-not $access.Count) { $unread += "$($sh.Name)" }
+        foreach ($a in $access) {
             if ("$($a.AccessControlType)" -eq 'Allow' -and "$($a.AccessRight)" -in 'Full', 'Change' -and $broad -contains "$($a.AccountName)") {
                 $open++
+                Resource 'share' $sh.Name
+                Evidence 'Get-SmbShareAccess' "$($a.AccountName) $($a.AccessControlType) $($a.AccessRight)"
                 Warn "Share '$($sh.Name)' gives $($a.AccountName) $("$($a.AccessRight)".ToLowerInvariant()) access" `
                     "Revoke-SmbShareAccess -Name $(ConvertTo-PsLiteral $sh.Name) -AccountName $(ConvertTo-PsLiteral $a.AccountName) -Force"
             }
         }
     }
-    if ($shares.Count -and -not $open) { Ok 'No share gives Everyone or anonymous users write access' }
+    if ($shares.Count -and -not $open) {
+        if ($unread) { Evidence 'Get-SmbShareAccess' "no answer for: $($unread -join ', ')" }
+        Ok 'No share gives Everyone or anonymous users write access' -Status $(if ($unread) { 'error' } else { '' })
+    }
     # Share rights and NTFS rights both apply: a share limited to Read still lets
     # local users (or a later share change) write when the folder ACL is open
     foreach ($sh in $shares) {
         $dir = "$($sh | Select-Object -ExpandProperty Path -ErrorAction SilentlyContinue)"
         if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { continue }
         if (Test-UserWritable $dir -Folder) {
+            Resource 'file' $dir
             Warn "Folder behind share '$($sh.Name)' is writable by Everyone, Users or Authenticated Users (NTFS)" `
                 "# icacls $(ConvertTo-PsLiteral $dir) — remove write access for Everyone, Users and Authenticated Users"
         }
@@ -557,9 +634,10 @@ function Invoke-SmbCheck {
 function Invoke-RdpCheck {
     Section 'Remote Desktop'
     $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
-    if ((Get-RegValue $ts 'fDenyTSConnections') -ne 0) { Ok 'Remote Desktop disabled'; return }
+    if ((Get-RegValue $ts 'fDenyTSConnections') -ne 0) { RegEvidence $ts 'fDenyTSConnections'; Ok 'Remote Desktop disabled'; return }
     Info 'Remote Desktop enabled'
     $rdp = "$ts\WinStations\RDP-Tcp"
+    RegEvidence $rdp 'UserAuthentication'
     if ((Get-RegValue $rdp 'UserAuthentication') -ne 1) {
         Fail 'Remote Desktop without Network Level Authentication' "Set-ItemProperty '$rdp' UserAuthentication 1"
     } else { Ok 'Remote Desktop requires Network Level Authentication' }
@@ -570,21 +648,23 @@ function Invoke-RdpCheck {
 function Invoke-CredentialProtectionCheck {
     Section 'Credential Protection'
     $lsa = 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa'
+    RegEvidence $lsa 'RunAsPPL'
     if ((Get-RegValue $lsa 'RunAsPPL') -ge 1) { Ok 'LSA protection (RunAsPPL) on' }
     else { Warn 'LSA protection (RunAsPPL) off' "Set-ItemProperty '$lsa' RunAsPPL 1   # reboot required" }
     $lm = Get-RegValue $lsa 'LmCompatibilityLevel'
-    if ($null -ne $lm -and $lm -lt 3) { Fail "LmCompatibilityLevel $lm allows LM/NTLMv1" "Set-ItemProperty '$lsa' LmCompatibilityLevel 5" }
-    if ((Get-RegValue $lsa 'NoLMHash') -eq 0) { Fail 'LM password hashes are stored' "Set-ItemProperty '$lsa' NoLMHash 1" }
+    if ($null -ne $lm -and $lm -lt 3) { RegEvidence $lsa 'LmCompatibilityLevel'; Fail "LmCompatibilityLevel $lm allows LM/NTLMv1" "Set-ItemProperty '$lsa' LmCompatibilityLevel 5" }
+    if ((Get-RegValue $lsa 'NoLMHash') -eq 0) { RegEvidence $lsa 'NoLMHash'; Fail 'LM password hashes are stored' "Set-ItemProperty '$lsa' NoLMHash 1" }
     $wd = Get-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest' 'UseLogonCredential'
+    RegEvidence 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest' 'UseLogonCredential'
     if ($wd -eq 1) { Fail 'WDigest stores plain-text credentials in memory' "Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest' UseLogonCredential 0" }
     else           { Ok 'WDigest plain-text credential caching off' }
 
     $dg = Get-CimInstance -Namespace 'root\Microsoft\Windows\DeviceGuard' -ClassName Win32_DeviceGuard -ErrorAction SilentlyContinue
-    if (-not $dg) { Info 'Credential Guard state unavailable'; return }
+    if (-not $dg) { Info 'Credential Guard state unavailable' -Status error; return }
     $caption = "$((Get-OsInfo).Name)"
     if (@($dg.SecurityServicesRunning) -contains 1) { Ok 'Credential Guard running' }
-    elseif (@($dg.AvailableSecurityProperties) -notcontains 1) { Info 'Credential Guard unavailable: no virtualization-based security support (hardware or VM)' }
-    elseif ($caption -notmatch 'Enterprise|Education|Server') { Info 'Credential Guard needs the Enterprise, Education or Server edition' }
+    elseif (@($dg.AvailableSecurityProperties) -notcontains 1) { Info 'Credential Guard unavailable: no virtualization-based security support (hardware or VM)' -Status not_applicable }
+    elseif ($caption -notmatch 'Enterprise|Education|Server') { Info 'Credential Guard needs the Enterprise, Education or Server edition' -Status not_applicable }
     else { Warn 'Credential Guard not running' '# GPO: Computer Configuration > Administrative Templates > System > Device Guard > Turn On Virtualization Based Security (Credential Guard: Enabled with UEFI lock)' }
 }
 
@@ -595,6 +675,7 @@ function Invoke-ScreenLockCheck {
     Section 'Screen Lock'
     $pol = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
     $t = Get-RegValue $pol 'InactivityTimeoutSecs'
+    RegEvidence $pol 'InactivityTimeoutSecs'
     if ($t -and [int]$t -gt 0) {
         $min = [math]::Ceiling([int]$t / 60)
         if ($min -gt 15) { Warn "Machine inactivity limit $min minutes (above 15)" "Set-ItemProperty '$pol' InactivityTimeoutSecs 900" }
@@ -607,6 +688,7 @@ function Invoke-ScreenLockCheck {
     $active = Get-RegValue $gp 'ScreenSaveActive'; if ($null -eq $active) { $active = Get-RegValue $d 'ScreenSaveActive' }
     $secure = Get-RegValue $gp 'ScreenSaverIsSecure'; if ($null -eq $secure) { $secure = Get-RegValue $d 'ScreenSaverIsSecure' }
     $tout = Get-RegValue $gp 'ScreenSaveTimeOut'; if ($null -eq $tout) { $tout = Get-RegValue $d 'ScreenSaveTimeOut' }
+    Evidence 'Screen saver of the current user' "ScreenSaveActive=$active ScreenSaverIsSecure=$secure ScreenSaveTimeOut=$tout"
     if ("$active" -eq '1' -and "$secure" -eq '1' -and $tout -and [int]$tout -gt 0 -and [int]$tout -le 900) {
         Ok "Screen saver locks after $([math]::Ceiling([int]$tout / 60)) minutes (no machine inactivity limit)"
     } else {
@@ -634,16 +716,17 @@ function Invoke-AppControlCheck {
     if ($enforced) {
         $svc = Get-Service AppIDSvc -ErrorAction SilentlyContinue
         if ($svc -and "$($svc.Status)" -eq 'Running') { Ok "AppLocker enforced for: $($enforced -join ', ')" }
-        else { Warn 'AppLocker rules are enforced but the Application Identity service is not running' 'sc.exe config AppIDSvc start= auto; Start-Service AppIDSvc' }
+        else { Resource 'service' 'AppIDSvc'; Warn 'AppLocker rules are enforced but the Application Identity service is not running' 'sc.exe config AppIDSvc start= auto; Start-Service AppIDSvc' }
     }
     if ($wdac -eq 2 -or $enforced) { return }
     if ($wdac -eq 1 -or $audit) { Info 'Application control (WDAC or AppLocker) in audit mode only' }
-    else { Info 'No application control policy (AppLocker or WDAC): any program a user can write can run' }
+    else { Info 'No application control policy (AppLocker or WDAC): any program a user can write can run' -Status $(if ($dg) { '' } else { 'error' }) }
 }
 
 function Invoke-PowerShellCheck {
     Section 'PowerShell'
     $sbl = Get-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' 'EnableScriptBlockLogging'
+    RegEvidence 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' 'EnableScriptBlockLogging'
     if ($sbl -eq 1) { Ok 'Script block logging enabled' }
     else { Warn 'PowerShell script block logging disabled' "New-Item -Force 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' | Out-Null; Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' EnableScriptBlockLogging 1" }
     if (Get-Command Get-WindowsOptionalFeature -ErrorAction SilentlyContinue) {
@@ -651,7 +734,7 @@ function Invoke-PowerShellCheck {
             $v2 = Get-WindowsOptionalFeature -Online -FeatureName MicrosoftWindowsPowerShellV2Root -ErrorAction Stop
             if ($v2.State -eq 'Enabled') { Warn 'PowerShell 2.0 enabled (bypasses logging and AMSI)' 'Disable-WindowsOptionalFeature -Online -FeatureName MicrosoftWindowsPowerShellV2Root' }
             else                         { Ok 'PowerShell 2.0 disabled' }
-        } catch { Info 'PowerShell 2.0 state unavailable (needs elevation)' }
+        } catch { Info 'PowerShell 2.0 state unavailable (needs elevation)' -Status error }
     }
 }
 
@@ -660,21 +743,24 @@ function Invoke-SecureBootCheck {
     try {
         if (Confirm-SecureBootUEFI -ErrorAction Stop) { Ok 'Secure Boot enabled' }
         else { Warn 'Secure Boot disabled' '# enable Secure Boot in the UEFI firmware settings' }
-    } catch { Info 'Secure Boot state unavailable (legacy BIOS, VM or not elevated)' }
+    } catch { Info 'Secure Boot state unavailable (legacy BIOS, VM or not elevated)' -Status error }
 }
 
 function Invoke-NetworkCheck {
     Section 'Listening Ports'
-    if (-not (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue)) { Info 'Get-NetTCPConnection unavailable'; return }
+    if (-not (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue)) { Info 'Get-NetTCPConnection unavailable' -Status error; return }
     $listen = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
               Where-Object { $_.LocalAddress -in @('0.0.0.0', '::') }
     $risky = @{ 21 = 'FTP'; 23 = 'Telnet'; 135 = 'RPC'; 139 = 'NetBIOS'; 445 = 'SMB'; 3389 = 'RDP'; 5985 = 'WinRM HTTP'; 5900 = 'VNC' }
     $ports = $listen | Select-Object -ExpandProperty LocalPort -Unique | Sort-Object
-    Info "Ports listening on all interfaces: $($ports -join ', ')"
+    # Windows always listens on port 135: no port at all means the query failed
+    Info "Ports listening on all interfaces: $($ports -join ', ')" -Status $(if ($ports) { '' } else { 'error' })
     foreach ($p in $ports) {
         if ($risky.ContainsKey([int]$p)) {
             $proc = ($listen | Where-Object LocalPort -eq $p | Select-Object -First 1).OwningProcess
             $name = (Get-Process -Id $proc -ErrorAction SilentlyContinue).ProcessName
+            Resource 'port' $p
+            Evidence 'Get-NetTCPConnection -State Listen' "port $p, process $name" 'network'
             Warn "Port $p ($($risky[[int]$p])) listening on all interfaces ($name) — restrict it in the firewall" "Get-NetFirewallRule -Enabled True -Direction Inbound | Get-NetFirewallPortFilter | Where-Object LocalPort -eq $p"
         }
     }
@@ -703,8 +789,8 @@ function Invoke-TrustStoreCheck {
     Section 'Trust Stores'
     $listPath = Join-Path $ScriptDir '..\lib\data\distrusted-certs.tsv'
     $list = @(Get-DistrustedList $listPath)
-    if (-not $list.Count) { Info "Distrusted certificate list not found ($listPath)"; return }
-    if (-not (Test-Path 'Cert:\LocalMachine')) { Info 'Certificate stores not available on this platform'; return }
+    if (-not $list.Count) { Info "Distrusted certificate list not found ($listPath)" -Status error; return }
+    if (-not (Test-Path 'Cert:\LocalMachine')) { Info 'Certificate stores not available on this platform' -Status error; return }
     Info "Distrusted certificate list: $($list.Count) entries"
 
     $trusted = @{}; $thumb = @{}; $blocked = @{}; $checked = 0
@@ -726,6 +812,8 @@ function Invoke-TrustStoreCheck {
     foreach ($e in $list) {
         if (-not $trusted.ContainsKey($e.Sha256)) { continue }
         $where = ($trusted[$e.Sha256] | Select-Object -Unique) -join ', '
+        Resource 'certificate' $e.Name
+        Evidence 'Certificate stores' "SHA-256 $($e.Sha256) in $where"
         if ($blocked.ContainsKey($e.Sha256)) {
             Ok "$($e.Name) [$($e.Incident)] is blocked by the Disallowed store ($where)"
             continue
@@ -735,7 +823,7 @@ function Invoke-TrustStoreCheck {
         $fix = "Install the latest Windows updates (Disallowed certificate list), or: Get-ChildItem Cert:\LocalMachine\Root,Cert:\LocalMachine\CA | Where-Object { `$_.Thumbprint -eq '$($thumb[$e.Sha256])' } | Move-Item -Destination Cert:\LocalMachine\Disallowed  # $($e.Ref)"
         if ($e.Severity -eq 'WARN') { Warn $msg $fix } else { Fail $msg $fix }
     }
-    if (-not $found) { Ok "No distrusted CA certificates trusted ($checked certificates checked)" }
+    if (-not $found) { Ok "No distrusted CA certificates trusted ($checked certificates checked)" -Status $(if ($checked) { '' } else { 'error' }) }
 }
 
 # Supply-chain indicators from lib/data/ioc.tsv (shared with the Linux and macOS
@@ -773,7 +861,7 @@ function Find-LoaderFile([string]$Root, [int]$Depth = 7) {
                 if ([IO.File]::Exists($f)) { $f }
             }
             Find-LoaderFile $d ($Depth - 1)
-        } catch { continue }
+        } catch { $script:Unreadable.Add($d); continue }
     }
 }
 
@@ -781,16 +869,17 @@ function Invoke-CompromiseCheck {
     Section 'Indicators of Compromise'
     $listPath = if ($env:ANZEN_IOC_FILE) { $env:ANZEN_IOC_FILE } else { [IO.Path]::Combine((Split-Path -Parent $ScriptDir), 'lib', 'data', 'ioc.tsv') }
     $list = @(Get-IocList $listPath)
-    if (-not $list.Count) { Info "Indicator list not found ($listPath)"; return }
+    if (-not $list.Count) { Info "Indicator list not found ($listPath)" -Status error; return }
     Info "Indicator list: $($list.Count) entries"
-    $hits = 0
+    $hits = 0; $skipped = @(); $script:Unreadable.Clear()
 
-    if (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue) {
+    if (-not (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue)) { $skipped += 'connections' } else {
         $conns = @(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue)
         foreach ($e in @($list | Where-Object Type -eq 'ip')) {
             $c = @($conns | Where-Object { "$($_.RemoteAddress)".ToLowerInvariant() -eq $e.Value }) | Select-Object -First 1
             if (-not $c) { continue }
             $proc = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ProcessName -ErrorAction SilentlyContinue
+            Evidence 'Get-NetTCPConnection -State Established' "$($e.Value), process $proc" 'network'
             Fail "Connection to a known malware server: $($e.Value) ($($e.Incident), $($e.Name))" "Get-NetTCPConnection -RemoteAddress '$($e.Value)' | Select-Object OwningProcess, LocalPort, RemotePort  # process: $proc; isolate the PC, rotate every credential it could read"
             $hits++
         }
@@ -799,11 +888,15 @@ function Invoke-CompromiseCheck {
     $roots = if ($env:ANZEN_IOC_SCAN_DIRS) { $env:ANZEN_IOC_SCAN_DIRS -split [IO.Path]::PathSeparator } elseif ($env:USERPROFILE) { @((Split-Path -Parent $env:USERPROFILE)) } else { @() }
     $known = @{}
     foreach ($e in @($list | Where-Object Type -eq 'sha256')) { $known[$e.Value] = "$($e.Incident), $($e.Name)" }
+    if (-not $roots) { $skipped += 'project folders' }
     foreach ($root in $roots) {
         if (-not $root -or -not (Test-Path -LiteralPath $root)) { continue }
         foreach ($f in @(Find-LoaderFile $root)) {
             $sum = Get-FileSha256 $f
+            if (-not $sum) { $script:Unreadable.Add($f) }
             if ($sum -and $known.ContainsKey($sum)) {
+                Resource 'file' $f
+                Evidence $f "SHA-256 $sum" 'file'
                 Fail "Known malware file: $f ($($known[$sum]))" "# do not open the project in an editor or agent; delete '$($f -replace "'", "''")' and the hook that starts it, rotate npm/GitHub/cloud credentials used on this PC"
                 $hits++
                 continue
@@ -811,12 +904,18 @@ function Invoke-CompromiseCheck {
             $dir = Split-Path -Parent $f
             $cfg = if ((Split-Path -Leaf $dir) -eq '.claude') { [IO.Path]::Combine($dir, 'settings.json') } else { [IO.Path]::Combine($dir, 'tasks.json') }
             if ((Test-Path -LiteralPath $cfg) -and (Select-String -LiteralPath $cfg -Pattern 'setup\.mjs' -Quiet)) {
+                Resource 'file' $cfg
+                Evidence $cfg 'names setup.mjs' 'file'
                 Warn "Editor settings start a setup.mjs loader, as the ChainDrop worm does: $cfg" "# read '$($f -replace "'", "''")' and '$($cfg -replace "'", "''")'; if you did not write them, treat the project and its credentials as compromised"
                 $hits++
             }
         }
     }
-    if (-not $hits) { Ok 'No known malware servers or loader files (supply-chain indicators)' }
+    if (-not $hits) {
+        $skipped += $script:Unreadable
+        if ($skipped) { Evidence 'Search for malware' "not checked: $($skipped -join ', ')" }
+        Ok 'No known malware servers or loader files (supply-chain indicators)' -Status $(if ($skipped) { 'error' } else { '' })
+    }
 }
 
 # Windows LAPS (built in since April 2023) or legacy Microsoft LAPS on joined machines
@@ -828,13 +927,15 @@ function Invoke-LapsCheck {
         $joined = [bool]((dsregcmd /status 2>$null) -match 'AzureAdJoined\s*:\s*YES')
     }
     if (-not $joined) {
-        Info 'Not joined to a domain or Entra ID: LAPS does not apply (keep the built-in Administrator disabled)'
+        Info 'Not joined to a domain or Entra ID: LAPS does not apply (keep the built-in Administrator disabled)' `
+            -Status $(if ($cs) { 'not_applicable' } else { 'error' })
         return
     }
     foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\LAPS',
                    'HKLM:\SOFTWARE\Policies\Microsoft\Windows\LAPS',
                    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\LAPS\Config') {
         $v = Get-RegValue $k 'BackupDirectory'
+        if ($v -in 1, 2) { RegEvidence $k 'BackupDirectory' }
         if ($v -eq 1) { Ok 'Windows LAPS backs up the local admin password to Entra ID'; return }
         if ($v -eq 2) { Ok 'Windows LAPS backs up the local admin password to Active Directory'; return }
     }
@@ -858,13 +959,13 @@ $script:AsrRules = [ordered]@{
 function Invoke-AsrCheck {
     Section 'Attack Surface Reduction'
     if (-not (Get-Command Get-MpPreference -ErrorAction SilentlyContinue)) {
-        Info 'Defender cmdlets not available: ASR rules need Microsoft Defender'; return
+        Info 'Defender cmdlets not available: ASR rules need Microsoft Defender' -Status not_applicable; return
     }
     try { $st = Get-MpComputerStatus -ErrorAction Stop } catch { $st = $null }
     if ($st -and $st.PSObject.Properties['AMRunningMode'] -and $st.AMRunningMode -and $st.AMRunningMode -ne 'Normal') {
-        Info "Defender runs in $($st.AMRunningMode): ASR rules need Defender as the primary antivirus"; return
+        Info "Defender runs in $($st.AMRunningMode): ASR rules need Defender as the primary antivirus" -Status not_applicable; return
     }
-    try { $p = Get-MpPreference -ErrorAction Stop } catch { Info "Defender preferences unavailable: $($_.Exception.Message)"; return }
+    try { $p = Get-MpPreference -ErrorAction Stop } catch { Info "Defender preferences unavailable: $($_.Exception.Message)" -Status error; return }
     $ids = @($p.AttackSurfaceReductionRules_Ids); $acts = @($p.AttackSurfaceReductionRules_Actions)
     $mode = @{}
     for ($i = 0; $i -lt $ids.Count; $i++) { if ($ids[$i]) { $mode["$($ids[$i])".ToLowerInvariant()] = [int]$acts[$i] } }
@@ -873,6 +974,7 @@ function Invoke-AsrCheck {
     if (-not $missing.Count) { Ok "All recommended Attack Surface Reduction rules in block mode ($($script:AsrRules.Count) rules)"; return }
     $fix = 'Add-MpPreference -AttackSurfaceReductionRules_Ids {0} -AttackSurfaceReductionRules_Actions {1}' -f
         ($missing -join ','), ((@('Enabled') * $missing.Count) -join ',')
+    Evidence 'Get-MpPreference' "not in block mode: $(($missing | ForEach-Object { "$($script:AsrRules[$_]) ($_)" }) -join '; ')"
     Warn "Recommended Attack Surface Reduction rules not in block mode ($($missing.Count) rules)" $fix
     foreach ($g in $missing) {
         $state = switch ($mode[$g]) { 2 { 'audit' } 6 { 'warn' } default { 'off' } }
@@ -885,10 +987,11 @@ function Invoke-AsrCheck {
 function Invoke-NameResolutionCheck {
     Section 'Name Resolution'
     $dns = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient'
+    RegEvidence $dns 'EnableMulticast'
     if ((Get-RegValue $dns 'EnableMulticast') -eq 0) { Ok 'LLMNR disabled' }
     else { Warn 'LLMNR enabled (name spoofing on the local network)' "New-Item -Force '$dns' | Out-Null; Set-ItemProperty '$dns' EnableMulticast 0" }
     $ad = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=TRUE' -ErrorAction SilentlyContinue)
-    if (-not $ad.Count) { Info 'No network adapters with IP found'; return }
+    if (-not $ad.Count) { Info 'No network adapters with IP found' -Status error; return }
     $on = @($ad | Where-Object { $_.TcpipNetbiosOptions -ne 2 })
     if ($on.Count) {
         Warn "NetBIOS over TCP/IP enabled ($($on.Count) adapters)" "Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=TRUE' | Invoke-CimMethod -MethodName SetTcpipNetbios -Arguments @{TcpipNetbiosOptions = 2}"
@@ -900,11 +1003,13 @@ function Invoke-NameResolutionCheck {
 function Test-PrivilegedBinary([string]$What, [string]$Exe) {
     if (-not $Exe -or -not (Test-Path -LiteralPath $Exe -PathType Leaf)) { return 0 }
     if (Test-UserWritable $Exe) {
+        Resource 'file' $Exe
         Fail "$What from a user-writable file: $Exe" "icacls $(ConvertTo-PsLiteral $Exe)   # then remove the write grants of Users, Authenticated Users, Everyone"
         return 1
     }
     $dir = Split-Path -Parent $Exe
     if ($dir -and (Test-UserWritable $dir -Folder)) {
+        Resource 'file' $dir
         Warn "$What from a user-writable folder: $dir" "icacls $(ConvertTo-PsLiteral $dir)   # users can plant DLLs here: remove their create-files grant"
         return 1
     }
@@ -923,7 +1028,7 @@ function Get-TaskScriptPath([string]$Exe, [string]$Arguments) {
 
 function Invoke-PrivEscCheck {
     Section 'Privilege Escalation'
-    $bad = 0; $checked = 0
+    $bad = 0; $checked = 0; $script:Unreadable.Clear()
     foreach ($s in @(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue)) {
         if (-not $s.PathName) { continue }
         $checked++
@@ -934,6 +1039,7 @@ function Invoke-PrivEscCheck {
         if (-not $raw.StartsWith('"') -and $m.Success -and $m.Groups[1].Value -match ' ') {
             $bad++
             $quoted = '"' + $m.Groups[1].Value + '"' + $raw.Substring($m.Groups[1].Length)
+            Resource 'service' $s.Name
             Warn "Service $($s.Name) has an unquoted path with spaces: $exe" ("Set-ItemProperty {0} ImagePath {1}" -f
                 (ConvertTo-PsLiteral "HKLM:\SYSTEM\CurrentControlSet\Services\$($s.Name)"), (ConvertTo-PsLiteral $quoted))
         }
@@ -957,11 +1063,17 @@ function Invoke-PrivEscCheck {
             }
         }
     }
-    if (-not $bad) { Ok "No service or scheduled task binaries writable by users ($checked entries)" }
+    if (-not $bad) {
+        if ($script:Unreadable.Count) { Evidence 'Get-Acl' "not readable: $($script:Unreadable -join ', ')" }
+        Ok "No service or scheduled task binaries writable by users ($checked entries)" `
+            -Status $(if ($checked -and -not $script:Unreadable.Count) { '' } else { 'error' })
+    }
 
     $inst = 'SOFTWARE\Policies\Microsoft\Windows\Installer'
     $m = Get-RegValue "HKLM:\$inst" 'AlwaysInstallElevated'
     $u = Get-RegValue "HKCU:\$inst" 'AlwaysInstallElevated'
+    RegEvidence "HKLM:\$inst" 'AlwaysInstallElevated'
+    RegEvidence "HKCU:\$inst" 'AlwaysInstallElevated'
     if ($m -eq 1 -and $u -eq 1) {
         Fail 'AlwaysInstallElevated on: any user can install MSI packages as SYSTEM' "Remove-ItemProperty 'HKLM:\$inst' AlwaysInstallElevated; Remove-ItemProperty 'HKCU:\$inst' AlwaysInstallElevated"
     } elseif ($m -eq 1) {
@@ -974,13 +1086,15 @@ function Invoke-PrivEscCheck {
     $spool = Get-Service Spooler -ErrorAction SilentlyContinue
     if ($spool -and "$($spool.Status)" -eq 'Running') {
         $off = 'Stop-Service Spooler; Set-Service Spooler -StartupType Disabled'
-        if ($role -ge 4)     { Fail 'Print Spooler running on a domain controller' $off }
-        elseif ($role -ge 2) { Warn 'Print Spooler running on a server (disable it unless this host shares printers)' $off }
+        if ($role -ge 4)     { Resource 'service' 'Spooler'; Fail 'Print Spooler running on a domain controller' $off }
+        elseif ($role -ge 2) { Resource 'service' 'Spooler'; Warn 'Print Spooler running on a server (disable it unless this host shares printers)' $off }
     }
     $pp = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Printers\PointAndPrint'
     if ((Get-RegValue $pp 'RestrictDriverInstallationToAdministrators') -eq 0) {
+        RegEvidence $pp 'RestrictDriverInstallationToAdministrators'
         Fail 'Point and Print lets non-admins install printer drivers (PrintNightmare)' "Set-ItemProperty '$pp' RestrictDriverInstallationToAdministrators 1"
     } elseif ((Get-RegValue $pp 'NoWarningNoElevationOnInstall') -eq 1) {
+        RegEvidence $pp 'NoWarningNoElevationOnInstall'
         Fail 'Point and Print installs printer drivers without elevation (PrintNightmare)' "Set-ItemProperty '$pp' NoWarningNoElevationOnInstall 0"
     }
 }
@@ -1012,7 +1126,7 @@ function Read-AuditPolicy([string]$CsvPath) {
 
 function Invoke-AuditPolicyCheck {
     Section 'Audit Policy'
-    if (-not (Test-Admin)) { Info 'Audit policy needs an elevated prompt' }
+    if (-not (Test-Admin)) { Info 'Audit policy needs an elevated prompt' -Status error }
     elseif (Get-Command auditpol -ErrorAction SilentlyContinue) {
         $csv = Join-Path ([IO.Path]::GetTempPath()) ("anzen-auditpol-{0}.csv" -f [guid]::NewGuid().ToString('N'))
         auditpol /backup /file:$csv 2>$null | Out-Null
@@ -1022,15 +1136,19 @@ function Invoke-AuditPolicyCheck {
             foreach ($g in $script:AuditSubcategories.Keys) {
                 $name, $need = $script:AuditSubcategories[$g]
                 $have = 0; if ($map.ContainsKey($g)) { $have = $map[$g] }
+                Resource 'audit_subcategory' $name
+                Evidence 'auditpol /backup' "$g setting $have, needed $need"
                 if (($have -band $need) -eq $need) { Ok "Audit policy records $name"; continue }
                 $flags = @(); if ($need -band 1) { $flags += '/success:enable' }; if ($need -band 2) { $flags += '/failure:enable' }
                 $what = @(); if (($need -band 1) -and -not ($have -band 1)) { $what += 'success' }; if (($need -band 2) -and -not ($have -band 2)) { $what += 'failure' }
-                Warn "Audit policy does not record $name ($($what -join ' and '))" "auditpol /set /subcategory:`"$g`" $($flags -join ' ')"
+                Warn "Audit policy does not record $name ($($what -join ' and '))" "auditpol /set /subcategory:`"$g`" $($flags -join ' ')" `
+                    -Status $(if ($map.Count) { '' } else { 'error' })
             }
-        } else { Info 'auditpol /backup failed' }
+        } else { Info 'auditpol /backup failed' -Status error }
     }
     # Process creation events (4688) are of little use without the command line
     $pa = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit'
+    RegEvidence $pa 'ProcessCreationIncludeCmdLine_Enabled'
     if ((Get-RegValue $pa 'ProcessCreationIncludeCmdLine_Enabled') -eq 1) { Ok 'Process creation events include the command line' }
     else { Warn 'Process creation events do not include the command line' "New-Item -Force '$pa' | Out-Null; Set-ItemProperty '$pa' ProcessCreationIncludeCmdLine_Enabled 1" }
     try {
@@ -1038,7 +1156,7 @@ function Invoke-AuditPolicyCheck {
         $mb = [int]($log.MaximumSizeInBytes / 1MB)
         if ($mb -lt 192) { Warn "Security event log max size $mb MB (192 MB+ recommended)" 'wevtutil sl Security /ms:201326592' }
         else             { Ok   "Security event log max size $mb MB" }
-    } catch { Info 'Security event log size unavailable (needs elevation)' }
+    } catch { Info 'Security event log size unavailable (needs elevation)' -Status error }
 }
 
 $Modules = [ordered]@{
@@ -1163,6 +1281,102 @@ function Write-JsonReport([string]$Path, $Sections, [int]$Score) {
     [void]$sb.Append(($lines -join ",`n"))
     [void]$sb.Append("`n  ]`n}`n")
     Save-Text $Path $sb.ToString()
+}
+
+# Fields of the first matching line of a map in lib/data (checks.tsv, controls.tsv),
+# or $null: same matching as Get-Controls. The lines of a section are kept
+$script:Maps = @{}
+function Get-MapLine([string]$File, [string]$Section, [string]$Message) {
+    if (-not $script:Maps.ContainsKey($File)) {
+        $path = [IO.Path]::Combine((Split-Path -Parent $ScriptDir), 'lib', 'data', $File)
+        $script:Maps[$File] = New-Object System.Collections.Generic.List[object]
+        if (Test-Path -LiteralPath $path) {
+            foreach ($line in [IO.File]::ReadAllLines($path)) {
+                if ($line -match '^\s*(#|$)') { continue }
+                $f = $line -split "`t"
+                if ($f.Count -ge 5) { $script:Maps[$File].Add($f) }
+            }
+        }
+    }
+    $key = "$File|$Section"
+    if (-not $script:Maps.ContainsKey($key)) {
+        $script:Maps[$key] = New-Object System.Collections.Generic.List[object]
+        foreach ($f in $script:Maps[$File]) { if ($Section -match "^($($f[0]))`$") { $script:Maps[$key].Add($f) } }
+    }
+    foreach ($f in $script:Maps[$key]) { if ($Message -match $f[1]) { return , $f } }
+    return $null
+}
+
+# Commands that only turn protection or logging on, or fetch signatures. All other
+# remedies are for a person to read first: they can lock out users or break programs
+$script:SafeRemedy = '^(Update-MpSignature|Set-MpPreference |auditpol /set |wevtutil sl )[^;|&]*$'
+
+# Remedy text as v2 steps: "# text" is advice, "advice, or: command" is both, and a
+# comment after a command is its note
+function Get-RemediationStep([string]$Remedy) {
+    if ($Remedy -match '^\s*#+\s*(.*)$') {
+        if ($Matches[1]) { [ordered]@{ order = 1; type = 'manual'; text = (ConvertTo-DetailText $Matches[1]) } }
+        return
+    }
+    $order = 1
+    if ($Remedy -match "^([^'`"]+), or: (.+)`$") {
+        [ordered]@{ order = 1; type = 'manual'; text = (ConvertTo-DetailText $Matches[1]) }
+        $order = 2; $Remedy = $Matches[2]
+    }
+    # The parser knows a comment from a "#" inside a quoted name
+    $tokens = $null; $errors = $null; $note = ''
+    [void][System.Management.Automation.Language.Parser]::ParseInput($Remedy, [ref]$tokens, [ref]$errors)
+    $comment = $tokens | Where-Object { "$($_.Kind)" -eq 'Comment' } | Select-Object -First 1
+    if ($comment) {
+        $note = $comment.Text.TrimStart('#').Trim()
+        $Remedy = $Remedy.Substring(0, $comment.Extent.StartOffset)
+    }
+    $Remedy = $Remedy.Trim()
+    if (-not $Remedy) { return }
+    [ordered]@{
+        order = $order; type = 'powershell'; text = $(if ($note) { ConvertTo-DetailText $note } else { 'Run this command' })
+        command = ($Remedy -replace '[\x00-\x1f\x7f]', ' '); requires_review = ($note -ne '' -or $Remedy -notmatch $script:SafeRemedy)
+    }
+}
+
+# Findings in the v2 format, like lib/report_json_v2.sh (docs/finding-v2.md,
+# schema/report-v2.schema.json). One finding per line
+function Write-JsonV2Report([string]$Path) {
+    $os = Get-OsInfo; $hostName = Get-HostName
+    if (-not $hostName) { $hostName = 'unknown' }
+    $now = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $lines = foreach ($f in $script:Findings) {
+        if (-not $f.status) { continue }
+        $c = Get-MapLine 'checks.tsv' $f.section $f.message
+        $k = Get-MapLine 'controls.tsv' $f.section $f.message
+        $check = if ($c) { $c[2] } else { ($f.section.ToLowerInvariant() -replace '[^a-z0-9]+', '_').Trim('_') + '.other' }
+        $severity = if ($c) { $c[3] } elseif ($f.level -eq 'FAIL') { 'high' } elseif ($f.level -eq 'WARN' -or $f.status -eq 'accepted') { 'medium' } else { 'info' }
+        $res = if ($f.resource -and $f.resource.name) { $f.resource } else { @{ type = 'host'; name = $hostName } }
+        $seen = $f.evidence
+        # Without evidence the message is what was seen: the title does not name the file, user or port
+        if (-not $seen) { $seen = @([ordered]@{ type = 'command'; source = "anzen.ps1 -Check $($f.module)"; value = (ConvertTo-DetailText $f.message); redacted = $false }) }
+        $iso = @(); $nis = @()
+        if ($k) {
+            $iso = @($k[3] -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -cmatch '^A\.[5-8]\.[1-9][0-9]?$' } | Select-Object -Unique)
+            $nis = @($k[4] -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -cmatch '^Art\. 21\(2\)\([a-j]\)$' } | Select-Object -Unique)
+        }
+        $o = [ordered]@{
+            schema_version = '2.0'; id = $f.id; check_id = $check; module = $f.module
+            source = [ordered]@{ tool = 'anzen'; version = $AnzenVersion }
+            status = $f.status; severity = $severity; cvss = $null
+            title = $(if ($c) { $c[4] } else { ConvertTo-DetailText $f.message })
+            resource = [ordered]@{ asset_id = "host/$hostName"; type = $res.type; name = $res.name }
+            evidence = @($seen); remediation_steps = @(Get-RemediationStep $f.remedy)
+            # The benchmarks in checks.tsv are for Linux, Docker and Kubernetes
+            cis_benchmark = @()
+            iso_27001_control = [string[]]$iso; nis2_ref = [string[]]$nis; observed_at = $now
+        }
+        '    ' + (ConvertTo-Json $o -Depth 6 -Compress)
+    }
+    $asset = [ordered]@{ asset_id = "host/$hostName"; hostname = $hostName; os = "$($os.Name)"; kernel = "$($os.Version)"; arch = "$env:PROCESSOR_ARCHITECTURE" }
+    $tool = [ordered]@{ name = 'anzen'; version = $AnzenVersion }
+    Save-Text $Path ("{`n  `"schema_version`": `"2.0`",`n  `"tool`": $(ConvertTo-Json $tool -Compress),`n  `"asset`": $(ConvertTo-Json $asset -Compress),`n" +
+        "  `"generated_at`": `"$now`",`n  `"findings`": [`n" + (@($lines) -join ",`n") + "`n  ]`n}`n")
 }
 
 # Plain-text report, same layout as lib/report_txt.sh
@@ -1365,6 +1579,7 @@ function Write-CsvReport([string]$Path) {
 # Report path for EXT: -Output (extension swapped when several formats), else
 # reports\<Prefix>_<Stamp>.<ext> next to the script — same rule as anzen.sh
 function Get-ReportPath([string]$Ext, [int]$Count, [string]$Stamp, [string]$Prefix = 'anzen') {
+    if (-not $Output -and $Ext -eq 'v2.json') { $Prefix += '-v2'; $Ext = 'json' }
     if (-not $Output) { return Join-Path (Join-Path $ScriptDir 'reports') "${Prefix}_$Stamp.$Ext" }
     if ($Count -le 1) { return $Output }
     $base = $Output
@@ -1376,6 +1591,7 @@ function Get-ReportPath([string]$Ext, [int]$Count, [string]$Stamp, [string]$Pref
 function Write-Report([string]$Ext, [string]$Path, $Sections, [int]$Score) {
     switch ($Ext) {
         'json'       { Write-JsonReport $Path $Sections $Score }
+        'v2.json'    { Write-JsonV2Report $Path }
         'html'       { Write-HtmlReport $Path $Sections $Score }
         'txt'        { Write-TxtReport $Path $Sections $Score }
         'sarif.json' { Write-SarifReport $Path }
@@ -1455,7 +1671,7 @@ function Send-Heartbeat {
 # Runs on the remote host: write this script, the distrusted list and the accept
 # file to a temp dir, audit with the requested formats, return the reports, clean up
 $script:RemoteAudit = {
-    param($Src, $Tsv, $Accept, $Checks, $Formats, $ControlsTsv, $IocTsv)
+    param($Src, $Tsv, $Accept, $Checks, $Formats, $ControlsTsv, $IocTsv, $ChecksTsv)
     $d = Join-Path ([IO.Path]::GetTempPath()) ('anzen.' + [guid]::NewGuid().ToString('N').Substring(0, 12))
     New-Item -ItemType Directory -Force -Path (Join-Path $d 'windows'), (Join-Path $d 'lib\data') | Out-Null
     $noBom = New-Object Text.UTF8Encoding $false
@@ -1465,10 +1681,11 @@ $script:RemoteAudit = {
     if ($Accept) { [IO.File]::WriteAllText((Join-Path $d 'windows\anzen.accept'), $Accept, $noBom) }
     if ($ControlsTsv) { [IO.File]::WriteAllText((Join-Path $d 'lib\data\controls.tsv'), $ControlsTsv, $noBom) }
     if ($IocTsv) { [IO.File]::WriteAllText((Join-Path $d 'lib\data\ioc.tsv'), $IocTsv, $noBom) }
+    if ($ChecksTsv) { [IO.File]::WriteAllText((Join-Path $d 'lib\data\checks.tsv'), $ChecksTsv, $noBom) }
     $a = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $d 'windows\anzen.ps1'),
            '-Quiet', '-Offline', '-Output', (Join-Path $d 'out.json'))
     foreach ($fmt in $Formats -split ',') {
-        switch ($fmt) { 'json' { $a += '-Json' } 'html' { $a += '-Html' } 'txt' { $a += '-Txt' } 'sarif.json' { $a += '-Sarif' } 'csv' { $a += '-Csv' } }
+        switch ($fmt) { 'json' { $a += '-Json' } 'v2.json' { $a += '-JsonV2' } 'html' { $a += '-Html' } 'txt' { $a += '-Txt' } 'sarif.json' { $a += '-Sarif' } 'csv' { $a += '-Csv' } }
     }
     if ($Checks) { $a += '-Check'; $a += $Checks }
     & powershell.exe @a *> $null
@@ -1502,6 +1719,8 @@ function Invoke-Fleet([string[]]$Hosts, [string[]]$Formats, [string[]]$Checks) {
     $ctl = if (Test-Path -LiteralPath $ctlPath) { [IO.File]::ReadAllText($ctlPath) } else { '' }
     $iocPath = [IO.Path]::Combine((Split-Path -Parent $ScriptDir), 'lib', 'data', 'ioc.tsv')
     $ioc = if (Test-Path -LiteralPath $iocPath) { [IO.File]::ReadAllText($iocPath) } else { '' }
+    $chkPath = [IO.Path]::Combine((Split-Path -Parent $ScriptDir), 'lib', 'data', 'checks.tsv')
+    $chk = if (Test-Path -LiteralPath $chkPath) { [IO.File]::ReadAllText($chkPath) } else { '' }
     $wanted = @('json') + @($Formats | Where-Object { $_ -ne 'json' })
     $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
     $worst = 0
@@ -1509,7 +1728,7 @@ function Invoke-Fleet([string[]]$Hosts, [string[]]$Formats, [string[]]$Checks) {
         Write-Host ''
         Write-Host "━━━ $h ━━━" -ForegroundColor Cyan
         $ic = @{ ComputerName = $h; ScriptBlock = $script:RemoteAudit; ErrorAction = 'Stop'
-                 ArgumentList = @($src, $tsv, $acc, ($Checks -join ','), ($wanted -join ','), $ctl, $ioc) }
+                 ArgumentList = @($src, $tsv, $acc, ($Checks -join ','), ($wanted -join ','), $ctl, $ioc, $chk) }
         if ($Credential) { $ic['Credential'] = $Credential }
         try { $r = Invoke-Command @ic } catch { Write-Warning "${h}: $($_.Exception.Message)"; $worst = 255; continue }
         if (-not $r -or -not $r['json']) { Write-Warning "${h}: no JSON report produced"; $worst = 255; continue }
@@ -1555,7 +1774,8 @@ if (-not $AcceptFile) { $AcceptFile = Join-Path $ScriptDir 'anzen.accept' }
 
 # -Output alone keeps meaning -Json
 $formats = @()
-if ($Json -or ($Output -and -not ($Html -or $Txt -or $Sarif -or $Csv))) { $formats += 'json' }
+if ($Json -or ($Output -and -not ($JsonV2 -or $Html -or $Txt -or $Sarif -or $Csv))) { $formats += 'json' }
+if ($JsonV2) { $formats += 'v2.json' }
 if ($Html)  { $formats += 'html' }
 if ($Txt)   { $formats += 'txt' }
 if ($Sarif) { $formats += 'sarif.json' }
@@ -1580,9 +1800,11 @@ if (-not (Test-Admin)) { Write-Warning 'Not running elevated — several checks 
 
 foreach ($m in $Modules.Keys) {
     if ($selected.Count -and $m -notin $selected) { continue }
+    $script:Module = $m; Clear-Detail
     try { & $Modules[$m] } catch {
         Section $m
-        Warn "Module $m failed: $($_.Exception.Message)"
+        Clear-Detail
+        Warn "Module $m failed: $($_.Exception.Message)" -Status error
     }
 }
 
@@ -1605,7 +1827,7 @@ Write-Host "  FAIL: $nFail   WARN: $nWarn   OK: $nOk   Score: $overall%"
 Write-Host ('━' * 42)
 
 $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
-$labels = @{ json = 'JSON'; html = 'HTML'; txt = 'Text'; 'sarif.json' = 'SARIF'; csv = 'CSV' }
+$labels = @{ json = 'JSON'; 'v2.json' = 'JSON v2'; html = 'HTML'; txt = 'Text'; 'sarif.json' = 'SARIF'; csv = 'CSV' }
 foreach ($ext in $formats) {
     $path = Get-ReportPath $ext $formats.Count $stamp
     Write-Report $ext $path $sections $overall

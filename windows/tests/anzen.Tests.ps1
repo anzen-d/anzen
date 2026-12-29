@@ -273,6 +273,9 @@ Describe 'HTML, TXT and SARIF reports' {
         Get-ReportPath 'json' 1 's' | Should -Be 'C:\r\out.json'
         $Output = 'C:\r\out.sarif.json'
         Get-ReportPath 'txt' 2 's' | Should -Be 'C:\r\out.txt'
+        Get-ReportPath 'v2.json' 2 's' | Should -Be 'C:\r\out.v2.json'
+        $Output = ''
+        Split-Path -Leaf (Get-ReportPath 'v2.json' 2 's') | Should -Be 'anzen-v2_s.json'
     }
 }
 
@@ -504,3 +507,170 @@ Describe 'Supply-chain indicators' {
     }
 }
 
+Describe 'JSON v2 report' {
+    BeforeAll {
+        $root = Join-Path $PSScriptRoot '..' '..'
+        # One schema without the reference to a second file
+        $schema = (Get-Content (Join-Path $root 'schema' 'report-v2.schema.json') -Raw).Replace(
+            '{"$ref": "finding-v2.schema.json"}', (Get-Content (Join-Path $root 'schema' 'finding-v2.schema.json') -Raw))
+        function Get-V2 {
+            $out = Join-Path $TestDrive 'v2.json'
+            Write-JsonV2Report $out
+            $text = Get-Content $out -Raw
+            Test-Json -Json $text -Schema $schema -ErrorAction Stop | Should -BeTrue
+            return ($text | ConvertFrom-Json)
+        }
+        foreach ($c in 'Get-CimInstance', 'Get-ScheduledTask', 'Get-Service', 'Get-LocalUser', 'Get-LocalGroupMember', 'net', 'Get-HotFix', 'Get-MpPreference', 'Get-MpComputerStatus',
+                       'Get-NetFirewallProfile', 'Get-NetFirewallRule', 'Get-NetFirewallPortFilter', 'Get-NetFirewallAddressFilter', 'Get-NetFirewallApplicationFilter') {
+            if (-not (Get-Command $c -ErrorAction SilentlyContinue)) { New-Item -Path "function:global:$c" -Value { } | Out-Null }
+        }
+        # Every message in the checks that reaches the v2 report, with "1" for each value
+        function Get-SourceMessage {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'windows' 'anzen.ps1'), [ref]$null, [ref]$null)
+            $isCommand = { param($n) $n -is [System.Management.Automation.Language.CommandAst] }
+            foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -match '^(Invoke-.*Check|Test-PrivilegedBinary)$' }, $true)) {
+                $section = 'Privilege Escalation'
+                foreach ($cmd in $fn.FindAll($isCommand, $true)) {
+                    $name = $cmd.GetCommandName()
+                    if ($name -notin 'Section', 'Ok', 'Info', 'Warn', 'Fail') { continue }
+                    $arg = $cmd.CommandElements[1]
+                    if ($name -eq 'Info' -and '-Status' -notin @($cmd.CommandElements | ForEach-Object { $_.Extent.Text })) { continue }
+                    if ($arg -is [System.Management.Automation.Language.VariableExpressionAst]) {
+                        $var = $arg.Extent.Text
+                        $arg = $fn.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq $var }, $true).Right.Expression
+                    }
+                    if ($arg -is [System.Management.Automation.Language.ExpressionAst] -and $arg.PSObject.Properties['Value']) { $text = $arg.Value } else { throw "no text: $($cmd.Extent.Text)" }
+                    if ($arg.PSObject.Properties['NestedExpressions']) { foreach ($n in $arg.NestedExpressions) { $text = $text.Replace($n.Extent.Text, '1') } }
+                    if ($name -eq 'Section') { $section = $text } else { [pscustomobject]@{ Section = $section; Message = $text } }
+                }
+            }
+        }
+    }
+    BeforeEach { Reset-Findings; $script:Maps = @{}; $script:Module = 'smb'; Clear-Detail }
+
+    It 'writes a report that is valid against the schema, with non-ASCII text and one-element lists' {
+        $script:Section = 'SMB'
+        Resource 'share' "Bücher 東京 `"x`" \ <&'"
+        Evidence 'Get-SmbShareAccess' "Everyone`tAllow`nFull"
+        Warn "Share 'Bücher 東京' gives Everyone full access" "Revoke-SmbShareAccess -Name 'a  # b' -Force" 6>$null
+        Ok 'SMBv1 server disabled' 6>$null
+        Info 'only in v1' 6>$null
+        $j = Get-V2
+        @($j.findings).Count | Should -Be 2
+        $f = $j.findings[0]
+        $f.id | Should -Be (Get-FindingId 'SMB' "Share 'Bücher 東京' gives Everyone full access")
+        $f.check_id | Should -Be 'smb.shares.write_access'
+        $f.severity | Should -Be 'high'
+        $f.status | Should -Be 'fail'
+        $f.module | Should -Be 'smb'
+        $f.resource.name | Should -Be "Bücher 東京 `"x`" \ <&'"
+        $f.evidence[0].value | Should -Be 'Everyone Allow Full'
+        $f.remediation_steps[0].type | Should -Be 'powershell'
+        $f.remediation_steps[0].command | Should -Be "Revoke-SmbShareAccess -Name 'a  # b' -Force"
+        $f.remediation_steps[0].requires_review | Should -BeTrue
+        $f.iso_27001_control | Should -Be @('A.8.20', 'A.8.21')
+        $f.nis2_ref | Should -Be @('Art. 21(2)(e)')
+        # The details of one finding do not reach the next one
+        $j.findings[1].status | Should -Be 'pass'
+        $j.findings[1].resource.type | Should -Be 'host'
+        $j.findings[1].evidence[0].value | Should -Be 'SMBv1 server disabled'
+        $j.findings[1].evidence[0].source | Should -Be 'anzen.ps1 -Check smb'
+        $raw = Get-Content (Join-Path $TestDrive 'v2.json') -Raw
+        $raw | Should -Match '"nis2_ref":\["Art'
+        [IO.File]::ReadAllBytes((Join-Path $TestDrive 'v2.json'))[0] | Should -Be 0x7b
+    }
+    It 'is valid without findings and names an unknown check after its section' {
+        @((Get-V2).findings).Count | Should -Be 0
+        $script:Section = 'smb'; Warn 'Module smb failed: x' -Status error 6>$null
+        $f = (Get-V2).findings[0]
+        $f.check_id | Should -Be 'smb.other'
+        $f.status | Should -Be 'error'
+        $f.severity | Should -Be 'medium'
+        $f.title | Should -Be 'Module smb failed: x'
+    }
+    It 'marks accepted findings' {
+        $script:Section = 'SMB'
+        $script:Accepted[(Get-FindingId 'SMB' 'SMBv1 server enabled')] = @{ Until = '2999-01-01'; Reason = 'scanner' }
+        Fail 'SMBv1 server enabled' 'x' 6>$null
+        $f = (Get-V2).findings[0]
+        $f.status | Should -Be 'accepted'
+        $f.severity | Should -Be 'high'
+    }
+    It 'splits a remedy into steps' {
+        @(Get-RemediationStep '').Count | Should -Be 0
+        $s = @(Get-RemediationStep '# GPO: turn it on')
+        $s.Count | Should -Be 1; $s[0].type | Should -Be 'manual'; $s[0].text | Should -Be 'GPO: turn it on'
+        $s = @(Get-RemediationStep "Set-ItemProperty 'HKLM:\x' EnableLUA 1   # reboot required")
+        $s[0].command | Should -Be "Set-ItemProperty 'HKLM:\x' EnableLUA 1"
+        $s[0].text | Should -Be 'reboot required'; $s[0].requires_review | Should -BeTrue
+        $s = @(Get-RemediationStep "Install the updates (list), or: Get-ChildItem Cert:\x | Move-Item -Destination Cert:\y  # https://example.com/a")
+        $s.Count | Should -Be 2; $s[0].type | Should -Be 'manual'; $s[1].order | Should -Be 2
+        $s[1].command | Should -Be 'Get-ChildItem Cert:\x | Move-Item -Destination Cert:\y'
+        @(Get-RemediationStep 'Update-MpSignature')[0].requires_review | Should -BeFalse
+        @(Get-RemediationStep 'Update-MpSignature; Restart-Computer')[0].requires_review | Should -BeTrue
+        @(Get-RemediationStep 'Restart-Computer')[0].requires_review | Should -BeTrue
+    }
+    It 'never writes the auto-logon password' {
+        Mock Get-LocalUser { [pscustomobject]@{ Name = 'bob'; Enabled = $true; PasswordRequired = $true; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-1001' } } }
+        Mock Get-RegValue { switch ($Name) { 'AutoAdminLogon' { '1' } 'DefaultPassword' { 'hunter2-secret' } default { $null } } }
+        Invoke-AccountsCheck 6>$null
+        $f = (Get-V2).findings | Where-Object check_id -eq 'accounts.auto_logon.stored_password'
+        $f.evidence[0].redacted | Should -BeTrue
+        Get-Content (Join-Path $TestDrive 'v2.json') -Raw | Should -Not -Match 'hunter2'
+    }
+    It 'reports a check that got no data as an error, with the same v1 finding' {
+        Mock Get-CimInstance { }; Mock Get-ScheduledTask { }; Mock Get-Service { }; Mock Get-RegValue { $null }
+        Mock Get-LocalUser { }; Mock Get-LocalGroupMember { throw 'x' }; Mock net { 'Minimale Kennwortlänge: 0' }
+        Mock Get-NetFirewallProfile { }
+        Invoke-PrivEscCheck 6>$null; Invoke-AccountsCheck 6>$null; Invoke-PasswordPolicyCheck 6>$null; Invoke-FirewallCheck 6>$null
+        ($script:Findings | Where-Object message -eq 'No service or scheduled task binaries writable by users (0 entries)').level | Should -Be 'OK'
+        ($script:Findings | Where-Object message -eq 'Guest account disabled').level | Should -Be 'OK'
+        $j = Get-V2
+        foreach ($id in 'privesc.programs.writable', 'accounts.guest.enabled', 'accounts.administrators.count', 'passwords.policy.min_length', 'firewall.profiles.inbound') {
+            @($j.findings | Where-Object check_id -eq $id).status | Should -Be 'error' -Because $id
+        }
+    }
+    It 'does not pass the firewall rules when their filters are missing, nor files it cannot read' {
+        Mock Get-NetFirewallProfile { [pscustomobject]@{ Name = 'Domain'; Enabled = $true; DefaultInboundAction = 'Block' } }
+        Mock Get-NetFirewallRule { [pscustomobject]@{ Name = 'a'; DisplayName = 'a' } }
+        Mock Get-NetFirewallPortFilter { }; Mock Get-NetFirewallAddressFilter { }; Mock Get-NetFirewallApplicationFilter { }
+        Invoke-FirewallCheck 6>$null
+        ($script:Findings | Where-Object message -like 'No inbound rule*').status | Should -Be 'error'
+        Mock Get-CimInstance { [pscustomobject]@{ Name = 'S'; PathName = 'C:\a\b.exe'; StartName = '' } }
+        Mock Get-ScheduledTask { }; Mock Get-Service { }; Mock Get-RegValue { $null }; Mock Test-Path { $true }
+        if (-not (Get-Command Get-Acl -ErrorAction SilentlyContinue)) { New-Item -Path function:global:Get-Acl -Value { } | Out-Null }
+        Mock Get-Acl { throw 'denied' }
+        Invoke-PrivEscCheck 6>$null
+        $f = $script:Findings | Where-Object message -like 'No service or*'
+        $f.status | Should -Be 'error'
+        $f.evidence[0].value | Should -Match 'C:\\a\\b.exe'
+    }
+    It 'has a line in checks.tsv for every message, and no Windows line without one' {
+        $messages = @(Get-SourceMessage)
+        $messages.Count | Should -BeGreaterThan 120
+        $lines = [IO.File]::ReadAllLines([IO.Path]::Combine($root, 'lib', 'data', 'checks.tsv'))
+        $used = @{}
+        $missing = foreach ($m in $messages) {
+            $f = Get-MapLine 'checks.tsv' $m.Section $m.Message
+            if ($f) { $used[$f -join "`t"] = $true } else { "$($m.Section): $($m.Message)" }
+        }
+        $missing | Should -BeNullOrEmpty
+        # The Windows block ends at the next "# ──" heading or the end of the file
+        $start = [array]::FindIndex($lines, [Predicate[string]] { param($l) $l -like '# ── Windows edition*' })
+        $start | Should -BeGreaterThan 0
+        $dead = for ($i = $start + 1; $i -lt $lines.Count -and $lines[$i] -notlike '# ── *'; $i++) {
+            if ($lines[$i] -notmatch '^#' -and -not $used.ContainsKey($lines[$i])) { $lines[$i] }
+        }
+        $dead | Should -BeNullOrEmpty
+    }
+    It 'runs in Windows PowerShell 5.1' -Skip:(-not (Get-Command powershell.exe -ErrorAction SilentlyContinue)) {
+        $out = Join-Path $TestDrive 'ps51.json'
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'windows' 'anzen.ps1') -JsonV2 -Quiet -Offline -Output $out | Out-Null
+        $LASTEXITCODE | Should -BeLessOrEqual 1
+        $text = Get-Content $out -Raw
+        Test-Json -Json $text -Schema $schema -ErrorAction Stop | Should -BeTrue
+        $findings = @(($text | ConvertFrom-Json).findings)
+        $findings.Count | Should -BeGreaterThan 20
+        @($findings | Where-Object title -like 'Module * failed*').Count | Should -Be 0
+    }
+}

@@ -372,3 +372,70 @@ Proxmox VE	backup job	proxmox.backup.job	medium	Guest without a backup job	-
 Proxmox VE	is privileged	proxmox.containers.privileged	high	Proxmox VE container is privileged	-
 Proxmox VE	active subscription	proxmox.updates.subscription	medium	Proxmox VE updates fail without a subscription	-
 Proxmox VE	^apt repository	proxmox.updates.repository	low	APT repository has a warning	-
+# ── Windows edition (windows/anzen.ps1; tested in windows/tests/anzen.Tests.ps1) ─
+# CIS_BENCHMARK is "-": no Windows benchmark was checked.
+Trust Stores	disallowed store|^certificate stores not available	tls.truststore.distrusted_ca	high	A distrusted CA certificate is trusted	-
+Indicators of Compromise	^indicator list not found	compromise.malware.indicator	critical	Known malware on this host	-
+System Information	^uptime and windows version unavailable	system.reboot.pending	medium	A reboot is needed to finish an update	-
+Windows Update	wsus	updates.wsus.transport	high	Windows updates come over plain HTTP	-
+Windows Update	update service is disabled	updates.service.enabled	high	The Windows Update service is off	-
+Windows Update	^last update installed|^no installed updates	updates.install.age	high	No recent Windows update is installed	-
+Microsoft Defender	^antivirus enabled|antivirus disabled|^defender (cmdlets|status)	defender.antivirus.enabled	high	Antivirus protection is off	-
+Microsoft Defender	^real-time protection	defender.antivirus.real_time	high	Real-time antivirus protection is off	-
+Microsoft Defender	^antivirus signatures	defender.antivirus.signatures	medium	Antivirus signatures are old	-
+Microsoft Defender	^tamper protection	defender.antivirus.tamper_protection	medium	Programs can turn the antivirus off	-
+Microsoft Defender	^cloud-delivered	defender.antivirus.cloud_protection	medium	Cloud-delivered protection is off	-
+Microsoft Defender	unwanted app	defender.antivirus.pua_blocking	low	Potentially unwanted programs are not blocked	-
+Microsoft Defender	^defender preferences unavailable	defender.settings.readable	low	Defender settings could not be read	-
+Microsoft Defender	^defender exclusion |^exclusions of defender	defender.exclusions.risky	medium	Defender skips places or programs that malware uses	-
+Windows Firewall	^firewall profiles? 	firewall.profiles.inbound	high	Firewall profile is off or lets everything in	-
+Windows Firewall	inbound	firewall.rules.any_traffic	high	Firewall rule lets all traffic in	-
+Local Accounts	^localaccounts module	accounts.users.readable	low	Local accounts could not be read	-
+Local Accounts	^guest account	accounts.guest.enabled	high	Guest account is enabled	-
+Local Accounts	^built-in administrator	accounts.administrator.builtin	medium	Built-in Administrator account is enabled	-
+Local Accounts	does not require a password	accounts.password.required	high	Account without a required password	-
+Local Accounts	local administrators	accounts.administrators.count	low	Many accounts have administrator rights	-
+Local Accounts	^auto-logon enabled with	accounts.auto_logon.stored_password	high	Password for auto-logon is readable in the registry	-
+Local Accounts	^auto-logon	accounts.auto_logon.enabled	medium	Windows signs in without asking for a password	-
+Password Policy	^convenience pin	passwords.hello.convenience_pin	medium	Convenience PIN stores the domain password	-
+Password Policy	^windows hello pin	passwords.hello.pin_length	low	Short Windows Hello PINs are allowed	-
+Password Policy	^minimum password length|net accounts	passwords.policy.min_length	medium	Short passwords are allowed	-
+Password Policy	lockout	passwords.policy.lockout	medium	Accounts are not locked after failed logins	-
+User Account Control	^uac (enabled|disabled)	uac.policy.enabled	high	User Account Control is off	-
+User Account Control	without prompting	uac.prompt.consent	medium	Programs get administrator rights without a question	-
+User Account Control	secure desktop	uac.prompt.secure_desktop	low	UAC question can be faked by other programs	-
+BitLocker	recovery password	bitlocker.recovery.password	low	No BitLocker recovery password	-
+BitLocker	^system drive|^bitlocker (cmdlets|status)	bitlocker.drive.protected	medium	System drive is not encrypted	-
+SMB	^share '|^no share gives	smb.shares.write_access	high	Share that everyone can write to	-
+SMB	^folder behind share	smb.shares.folder_permissions	medium	Folder of a share that every local user can write to	-
+SMB	^smb client	smb.client.signing	medium	SMB client accepts unsigned connections	-
+SMB	^smb server does not require|^smb signing	smb.server.signing	medium	SMB server accepts unsigned connections	-
+SMB	^smbv1|^smb server configuration	smb.server.smb1	high	SMBv1 is enabled	-
+SMB	null.sessions?	smb.anonymous.null_session	medium	Shares or pipes are open without a login	-
+SMB	local accounts	smb.anonymous.accounts	medium	Local account names are visible without a login	-
+SMB	get everyone permissions	smb.anonymous.everyone	medium	Users without a login count as Everyone	-
+SMB	^anonymous	smb.anonymous.shares	low	Share names are visible without a login	-
+Remote Desktop	^remote desktop (disabled|without|requires)	rdp.login.nla	high	Remote Desktop without Network Level Authentication	-
+Credential Protection	^lsa protection	credentials.lsa.protection	medium	Programs can read passwords from the LSA process	-
+Credential Protection	^lmcompatibilitylevel	credentials.ntlm.version	high	Old LM or NTLMv1 logins are allowed	-
+Credential Protection	^lm password hashes	credentials.ntlm.lm_hashes	high	Weak LM password hashes are stored	-
+Credential Protection	^wdigest	credentials.wdigest.plain_text	high	Passwords are kept in memory as plain text	-
+Credential Protection	^credential guard	credentials.guard.running	medium	Credential Guard is not running	-
+LAPS	laps	laps.policy.enabled	medium	Local administrator password is not changed regularly	-
+Attack Surface Reduction	asr rules need|attack surface reduction rules|^defender preferences	asr.rules.block_mode	medium	Recommended Attack Surface Reduction rules do not block	-
+Name Resolution	^llmnr	nameres.llmnr.enabled	medium	LLMNR lets others on the network fake names	-
+Name Resolution	^netbios|^no network adapters	nameres.netbios.enabled	medium	NetBIOS lets others on the network fake names	-
+Privilege Escalation	unquoted path	privesc.services.unquoted_path	medium	Service path with spaces and no quotes	-
+Privilege Escalation	user-writable|binaries writable by users	privesc.programs.writable	high	User can replace a program that runs with more rights	-
+Privilege Escalation	^alwaysinstallelevated	privesc.installer.always_elevated	high	MSI packages install with SYSTEM rights	-
+Privilege Escalation	^print spooler	privesc.printing.spooler	medium	Print Spooler is running on a server	-
+Privilege Escalation	^point and print	privesc.printing.driver_install	high	Every user can install printer drivers	-
+Audit Policy	^audit policy|^auditpol	auditpol.events.recorded	medium	Security events are not recorded	-
+Audit Policy	^process creation	auditpol.events.command_line	low	Process events have no command line	-
+Audit Policy	^security event log	auditpol.log.size	low	Security event log is small	-
+Application Control	^app control|^applocker|^no application control	appcontrol.policy.enforced	medium	Application control rules do not work	-
+Screen Lock	inactivity limit	screenlock.session.timeout	medium	Unattended session does not lock	-
+PowerShell	script block logging	powershell.logging.script_block	medium	PowerShell scripts are not logged	-
+PowerShell	^powershell 2	powershell.engine.version2	medium	PowerShell 2.0 can be used to avoid logging	-
+Secure Boot	^secure boot	secureboot.firmware.enabled	medium	Secure Boot is off	-
+Listening Ports	^port |^get-nettcpconnection|^ports listening	network.ports.windows_service	medium	Risky Windows service listens on all interfaces	-

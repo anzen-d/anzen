@@ -10,6 +10,7 @@ history and dashboard as Linux hosts.
 # Elevated PowerShell
 powershell -ExecutionPolicy Bypass -File .\windows\anzen.ps1 -Json
 .\windows\anzen.ps1 -Html -Txt -Sarif -Output C:\reports\pc1.json   # pc1.json, .html, .txt, .sarif.json
+.\windows\anzen.ps1 -JsonV2                             # reports\anzen-v2_<timestamp>.json
 .\windows\anzen.ps1 -Check firewall,smb,rdp -Quiet
 .\windows\anzen.ps1 -History \\server\anzen\history   # shared HISTORY_DIR for the dashboard
 .\windows\anzen.ps1 -List                               # modules
@@ -42,12 +43,33 @@ powershell -ExecutionPolicy Bypass -File .\windows\anzen.ps1 -Json
 | `truststore` | Distrusted CA certificates (same list as Linux) in machine and user stores, unless blocked by the Disallowed store |
 | `compromise` | Supply-chain indicators (same list as Linux, `lib/data/ioc.tsv`): established connections to known malware servers, the ChainDrop `setup.mjs` loader in `.claude` / `.vscode` project folders under the profiles folder |
 
-Options: `-Check`, `-Json`, `-Html`, `-Txt`, `-Sarif`, `-Csv`, `-Output`, `-History`,
+Options: `-Check`, `-Json`, `-JsonV2`, `-Html`, `-Txt`, `-Sarif`, `-Csv`, `-Output`, `-History`,
 `-AcceptFile`, `-Quiet`, `-Strict`, `-Remote`, `-Credential`, `-NtfyUrl`,
 `-NotifyOn`, `-HeartbeatUrl`, `-Offline`, `-List`. Exit codes match the Linux
 edition (1 on FAIL, or on WARN with `-Strict`). `-Check` runs are partial: no
 notification and no heartbeat. Not yet in the Windows edition: CVE and
 container modules, the dashboard (build it on Linux from the same history).
+
+## JSON v2: `-JsonV2`
+
+The same [finding format v2](finding-v2.md) as `--json-v2` on Linux, so one
+program can read the reports of a mixed fleet. The v1 report does not change.
+
+- The check names, severities and titles come from the Windows block in
+  `lib/data/checks.tsv`. Without that file every check is `<section>.other`.
+- A check that could not run has status `error`, also where the v1 report shows
+  INFO or OK. Run it elevated to have few of them. `not_applicable` is for
+  example LAPS on a PC that is not joined to a domain, `manual` another
+  antivirus product.
+- Some INFO lines name data that could not be read (disks, Defender
+  preferences, firewall rules, `net accounts` on a Windows that is not in
+  English). They do not change the score.
+- Remediation steps are `powershell` or `manual`. `requires_review` is `false`
+  only for commands that just turn protection or logging on or fetch
+  antivirus signatures.
+- `cis_benchmark` is always empty: no CIS Windows benchmark was checked.
+- With `-Remote`, the v2 report of each host is
+  `reports\anzen_<host>_<timestamp>.v2.json`.
 
 ## Fleet: `-Remote`
 
