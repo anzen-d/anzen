@@ -35,19 +35,36 @@ _fleet_conf() {
 # _fleet_json_field FILE KEY — top-level string value from a JSON report
 _fleet_json_field() { sed -n "s/^  \"$2\": \"\\(.*\\)\",\$/\\1/p" "$1" | head -1; }
 
-# Editions that can write a v2 report. To add one: its script must take
-# --json-v2 and write the exact lines of generate_json_v2_report. macOS needs
-# only its path here; Windows also a flag in _FLEET_PS_BOOTSTRAP and v2.json in
-# the "case $name" of _fleet_run_windows
-_FLEET_V2_EDITIONS=" anzen.sh "
-# A v2 report is a few times the size of the v1 one (about 1 MB on a large host)
-_FLEET_V2_MAX=$((20 * 1024 * 1024))
+# Largest report taken from a host; about 1 MB of JSON on a large one
+_FLEET_MAX=$((20 * 1024 * 1024))
 
-# Report formats requested locally, as remote file extensions (json always).
-# _FLEET_ED is the edition that runs on the current host
+# --foreground keeps Ctrl-C working; BusyBox has neither the option nor the need
+_FLEET_TIMEOUT=(timeout)
+timeout --foreground -k 10 1 true 2>/dev/null && _FLEET_TIMEOUT=(timeout --foreground -k 10)
+
+# _fleet_ssh HOST COMMAND — ssh that stops at _FLEET_DEADLINE (run_fleet)
+_fleet_ssh() {
+    local left=$((_FLEET_DEADLINE - SECONDS))
+    [ "$left" -gt 0 ] || return 124
+    "${_FLEET_TIMEOUT[@]}" "$left" "${_FLEET_SSH[@]}" "$@"
+}
+
+# _fleet_limit HOST WORKDIR — remove empty reports; empty every one that is too
+# big, and say so
+_fleet_limit() {
+    local f
+    for f in "$2"/out.*; do
+        [ -s "$f" ] || { rm -f "$f"; continue; }
+        [ "$(wc -c < "$f")" -gt "$_FLEET_MAX" ] || continue
+        : > "$f"
+        echo "[WARN] $1: ${f##*/out.} report not saved, it is larger than $((_FLEET_MAX / 1024 / 1024)) MB" >&2
+    done
+}
+
+# Report formats requested locally, as remote file extensions (json always)
 _fleet_formats() {
     echo json
-    ${GENERATE_JSON_V2:-false} && [[ $_FLEET_V2_EDITIONS == *" $_FLEET_ED "* ]] && echo v2.json
+    ${GENERATE_JSON_V2:-false} && echo v2.json
     ${GENERATE_HTML:-false}  && echo html
     ${GENERATE_TXT:-false}   && echo txt
     ${GENERATE_SARIF:-false} && echo sarif.json
@@ -62,7 +79,7 @@ _fleet_ps_encode() { iconv -f UTF-8 -t UTF-16LE | base64 | tr -d '\n'; }
 _fleet_is_windows() {
     local enc out
     enc=$(printf '%s' '[Console]::Out.WriteLine([Environment]::OSVersion.Platform)' | _fleet_ps_encode)
-    out=$("${_FLEET_SSH[@]}" "$1" "powershell -NoProfile -NonInteractive -EncodedCommand $enc" 2>/dev/null)
+    out=$(_fleet_ssh "$1" "powershell -NoProfile -NonInteractive -EncodedCommand $enc" 2>/dev/null)
     [ "${out%$'\r'}" = Win32NT ]
 }
 
@@ -82,7 +99,7 @@ try {
     $a = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $d "windows\anzen.ps1"),
            "-Quiet", "-Offline", "-Output", (Join-Path $d "out.json"))
     $f = "@FORMATS@" -split ","
-    foreach ($x in $f) { switch ($x) { "json" { $a += "-Json" } "html" { $a += "-Html" } "txt" { $a += "-Txt" } "sarif.json" { $a += "-Sarif" } "csv" { $a += "-Csv" } } }
+    foreach ($x in $f) { switch ($x) { "json" { $a += "-Json" } "v2.json" { $a += "-JsonV2" } "html" { $a += "-Html" } "txt" { $a += "-Txt" } "sarif.json" { $a += "-Sarif" } "csv" { $a += "-Csv" } } }
     if ("@CHECKS@") { $a += "-Check"; $a += "@CHECKS@" }
     if ("@STRICT@" -eq "1") { $a += "-Strict" }
     & powershell.exe @a *> $null
@@ -114,16 +131,18 @@ _fleet_run_windows() {
         b64=${b64%$'\r'}
         case $name in
             rc) [[ $b64 =~ ^[0-9]+$ ]] && rc=$b64 ;;
-            json|html|txt|sarif.json|csv) printf '%s' "$b64" | base64 -d > "$work/out.$name" 2>/dev/null ;;
+            json|v2.json|html|txt|sarif.json|csv) printf '%s' "$b64" | base64 -d > "$work/out.$name" 2>/dev/null ;;
         esac
     done < <({
-        for f in windows/anzen.ps1 lib/data/distrusted-certs.tsv lib/data/controls.tsv lib/data/ioc.tsv; do
+        for f in windows/anzen.ps1 lib/data/distrusted-certs.tsv lib/data/controls.tsv lib/data/checks.tsv lib/data/ioc.tsv; do
             [ -f "$ANZEN_DIR/$f" ] && printf '%s\t%s\n' "$f" "$(base64 < "$ANZEN_DIR/$f" | tr -d '\n')"
         done
         if [ -n "${ACCEPT_FILE:-}" ] && [ -f "$ACCEPT_FILE" ]; then
             printf 'windows/anzen.accept\t%s\n' "$(base64 < "$ACCEPT_FILE" | tr -d '\n')"
         fi
-    } | "${_FLEET_SSH[@]}" "$host" "powershell -NoProfile -NonInteractive -EncodedCommand $(printf '%s' "$ps" | _fleet_ps_encode)")
+    } | _fleet_ssh "$host" "powershell -NoProfile -NonInteractive -EncodedCommand $(printf '%s' "$ps" | _fleet_ps_encode)" \
+      | head -c "$((_FLEET_MAX * 8))")   # room for every format in base64
+    _fleet_limit "$host" "$work"
     [ -s "$work/out.json" ] || { echo "ERROR: $host: no JSON report produced" >&2; return 255; }
     return "$rc"
 }
@@ -135,12 +154,10 @@ _fleet_run_host() {
     local tmp rc
     # macOS hosts run the macOS edition (Bash 3.2, its own modules), which
     # takes only these flags; Windows has no uname
-    local os; os=$("${_FLEET_SSH[@]}" "$host" "uname -s" 2>/dev/null)
+    local os; os=$(_fleet_ssh "$host" "uname -s" 2>/dev/null)
     local ed=""
-    _FLEET_ED=anzen.sh
     if [ -z "$os" ] && _fleet_is_windows "$host"; then ed=windows/anzen.ps1
     elif [ "$os" = Darwin ]; then ed=macos/anzen-macos.sh; fi
-    [ -n "$ed" ] && _FLEET_ED=$ed
     if [ -n "$ed" ] && [ ! -f "$ANZEN_DIR/$ed" ]; then
         echo "ERROR: $host: $ANZEN_DIR/$ed is missing (needed for this host's OS)" >&2
         return 255
@@ -149,7 +166,7 @@ _fleet_run_host() {
         _fleet_run_windows "$host" "$work" "$@"
         return
     fi
-    tmp=$("${_FLEET_SSH[@]}" "$host" "mktemp -d /tmp/anzen.XXXXXX" 2>/dev/null)
+    tmp=$(_fleet_ssh "$host" "mktemp -d /tmp/anzen.XXXXXX" 2>/dev/null)
     # Validate mktemp output before embedding it in remote shell commands
     if [[ ! "$tmp" =~ ^/tmp/anzen\.[a-zA-Z0-9]+$ ]]; then
         echo "ERROR: $host: could not create a remote temp dir" >&2
@@ -159,11 +176,11 @@ _fleet_run_host() {
 
     tar -czf - -C "$ANZEN_DIR" --exclude=./reports --exclude=./anzen.conf --exclude=./anzen.accept \
             --exclude=./.git . \
-        | "${_FLEET_SSH[@]}" "$host" "umask 077 && tar -xzf - -C $qtmp" || {
+        | _fleet_ssh "$host" "umask 077 && tar -xzf - -C $qtmp" || {
         echo "ERROR: $host: copy failed" >&2; return 255; }
-    _fleet_conf | "${_FLEET_SSH[@]}" "$host" "umask 077 && cat > $qtmp/anzen.conf"
+    _fleet_conf | _fleet_ssh "$host" "umask 077 && cat > $qtmp/anzen.conf"
     if [ -n "${ACCEPT_FILE:-}" ] && [ -f "$ACCEPT_FILE" ]; then
-        "${_FLEET_SSH[@]}" "$host" "umask 077 && cat > $qtmp/anzen.accept" < "$ACCEPT_FILE"
+        _fleet_ssh "$host" "umask 077 && cat > $qtmp/anzen.accept" < "$ACCEPT_FILE"
     fi
 
     local -a qargs=()
@@ -184,41 +201,32 @@ _fleet_run_host() {
     if [ "$os" = Darwin ]; then
         local run="/bin/bash $qtmp/macos/anzen-macos.sh$fmt_flags --output=$qtmp/out.json ${qargs[*]:-}"
         # Root gives complete results: use passwordless sudo when the login is not root
-        "${_FLEET_SSH[@]}" "$host" \
+        _fleet_ssh "$host" \
             "if [ \"\$(id -u)\" -ne 0 ] && sudo -n true 2>/dev/null; then sudo -n $run; else $run; fi"
     else
-        "${_FLEET_SSH[@]}" "$host" \
+        _fleet_ssh "$host" \
             "bash $qtmp/anzen.sh$fmt_flags --output=$qtmp/out.json ${qargs[*]:-}"
     fi
     rc=$?
     for ext in $(_fleet_formats); do
-        if [ "$ext" = v2.json ]; then
-            # One byte over the limit is enough to see that it is too big
-            "${_FLEET_SSH[@]}" "$host" "cat $qtmp/out.$ext" 2>/dev/null | head -c "$((_FLEET_V2_MAX + 1))" > "$work/out.$ext"
-            continue
-        fi
-        "${_FLEET_SSH[@]}" "$host" "cat $qtmp/out.$ext" > "$work/out.$ext" 2>/dev/null
+        # One byte over the limit is enough to see that it is too big. A
+        # download that broke off is no report
+        _fleet_ssh "$host" "cat $qtmp/out.$ext" 2>/dev/null | head -c "$((_FLEET_MAX + 1))" > "$work/out.$ext" ||
+            [ "$(wc -c < "$work/out.$ext")" -gt "$_FLEET_MAX" ] || rm -f "$work/out.$ext"
     done
-    "${_FLEET_SSH[@]}" "$host" "rm -rf $qtmp"
+    _fleet_limit "$host" "$work"
+    # Also after the deadline: the findings must not stay on the host
+    "${_FLEET_TIMEOUT[@]}" 30 "${_FLEET_SSH[@]}" "$host" "rm -rf $qtmp"
     [ -s "$work/out.json" ] || { echo "ERROR: $host: no JSON report produced" >&2; return 255; }
     return "$rc"
 }
 
 # _fleet_check_v2 HOST WORKDIR HOSTNAME — check the v2 report of HOST and write
-# it to WORKDIR/ok.v2.json. HOSTNAME is the one in its v1 report. Every reason
-# for not having a v2 report is printed; the v1 result does not depend on it
+# it to WORKDIR/ok.v2.json. HOSTNAME is the one in its v1 report. The v1 result
+# does not depend on it
 _fleet_check_v2() {
     local host=$1 f="$2/out.v2.json" name=$3 target=${1#*@} id
-    if [[ $_FLEET_V2_EDITIONS != *" $_FLEET_ED "* ]]; then
-        echo "[WARN] $host: no v2 report, $_FLEET_ED does not write one (v1 report only)" >&2
-        return 1
-    fi
-    if [ ! -s "$f" ]; then
-        echo "[WARN] $host: no v2 report came back" >&2; return 1
-    fi
-    if [ "$(wc -c < "$f")" -gt "$_FLEET_V2_MAX" ]; then
-        echo "[WARN] $host: v2 report not saved, it is larger than $((_FLEET_V2_MAX / 1024 / 1024)) MB" >&2; return 1
-    fi
+    [ -s "$f" ] || return 1   # run_fleet names the reason
     # Two hosts with one hostname would become one asset in a joint report
     id="host/$name"
     if [[ $_FLEET_V2_IDS == *$'\n'"$id"$'\n'* ]]; then
@@ -242,8 +250,12 @@ run_fleet() {
     local -a list
     IFS=',' read -ra list <<< "$hosts"
 
-    local h worst=0 rc work json name prev new nf score ext dest base n
-    local _FLEET_ED="" _FLEET_V2_IDS=$'\n'
+    local h worst=0 rc work json name prev new nf score ext dest base suffix n
+    local _FLEET_DEADLINE=0 _FLEET_V2_IDS=$'\n' limit=${FLEET_HOST_TIMEOUT:-7200}
+    if [[ ! $limit =~ ^[1-9][0-9]{0,6}$ ]]; then
+        echo "[WARN] FLEET_HOST_TIMEOUT must be a number of seconds, using 7200" >&2
+        limit=7200
+    fi
     for h in "${list[@]}"; do
         # Reject anything that isn't [user@]hostname with safe characters only
         if [[ ! "$h" =~ ^([a-zA-Z0-9._-]+@)?[a-zA-Z0-9._-]+$ ]]; then
@@ -257,8 +269,14 @@ run_fleet() {
         echo -e "\n${BOLD}${CYAN}━━━ $h ━━━${NC}"
         work=$(umask 077; mktemp -d)
         json="$work/out.json"
+        _FLEET_DEADLINE=$((SECONDS + limit))
         _fleet_run_host "$h" "$work" "$@"
         rc=$?
+        if [ "$SECONDS" -ge "$_FLEET_DEADLINE" ]; then
+            echo "[WARN] $h: stopped after $limit seconds (FLEET_HOST_TIMEOUT), the audit may still run there" >&2
+        elif [ "$rc" -eq 255 ] && [ -s "$json" ]; then
+            echo "ERROR: $h: the connection was lost during the audit, its report is not saved" >&2
+        fi
         if [ "$rc" -ne 255 ]; then
             name=$(_fleet_json_field "$json" hostname)
             ${GENERATE_JSON_V2:-false} && _fleet_check_v2 "$h" "$work" "$name"
@@ -282,24 +300,23 @@ run_fleet() {
                 saved+=("$ext")
             done
             for ext in "${saved[@]}"; do
-                if [ "$ext" = v2.json ]; then
-                    [ -s "$work/ok.v2.json" ] || continue
-                else
-                    [ -s "$work/out.$ext" ] || continue
-                fi
+                # An empty file was too big: _fleet_limit said so
+                [ -e "$work/out.$ext" ] || echo "[WARN] $h: no $ext report came back" >&2
+                [ -s "$work/out.$ext" ] || continue
+                [ "$ext" != v2.json ] || [ -s "$work/ok.v2.json" ] || continue
                 if [ "${#list[@]}" -eq 1 ] && [ -n "${OUTPUT_FILE:-}" ]; then
                     dest=$OUTPUT_FILE
                     [ "${#saved[@]}" -gt 1 ] && dest="${OUTPUT_FILE%.*}.$ext"
                 else
                     mkdir -p "$REPORT_DIR"
-                    dest="$REPORT_DIR/anzen_${name%%.*}_${TIMESTAMP}.$ext"
+                    base="$REPORT_DIR/anzen_${name%%.*}_$TIMESTAMP"; suffix=$ext
                     if [ "$ext" = v2.json ]; then
-                        # Full name, and a number when two hosts share it: no
-                        # report may replace the one of another host
-                        base="$REPORT_DIR/anzen-v2_${name//[^A-Za-z0-9._-]/_}_$TIMESTAMP"
-                        dest="$base.json"; n=1
-                        while [ -e "$dest" ]; do dest="$base-$n.json"; n=$((n + 1)); done
+                        base="$REPORT_DIR/anzen-v2_${name//[^A-Za-z0-9._-]/_}_$TIMESTAMP"; suffix=json
                     fi
+                    # A number when two hosts share the name: no report may
+                    # replace the one of another host
+                    dest="$base.$suffix"; n=1
+                    while [ -e "$dest" ]; do dest="$base-$n.$suffix"; n=$((n + 1)); done
                 fi
                 if [ "$ext" = v2.json ]; then
                     # Owner only: a new file, never the mode or link of an old one

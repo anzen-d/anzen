@@ -576,11 +576,33 @@ Describe 'JSON v2 report' {
         $j.findings[1].evidence[0].value | Should -Be 'SMBv1 server disabled'
         $j.findings[1].evidence[0].source | Should -Be 'anzen.ps1 -Check smb'
         $raw = Get-Content (Join-Path $TestDrive 'v2.json') -Raw
-        $raw | Should -Match '"nis2_ref":\["Art'
+        $raw | Should -Match '"nis2_ref": \["Art'
+        # The exact layout lib/report_json_v2.sh writes: a fleet run accepts nothing else
+        $raw | Should -Match '(?m)^  "asset": \{"asset_id": "host/[^"]+", "hostname": "[^"]+", "os": "'
+        $raw | Should -Match '(?m)^    \{"schema_version": "2\.0", "id": "[^"]+", .*"cvss": null, "title": "'
+        $raw | Should -Match ([regex]::Escape('"name": "Bücher 東京 \"x\" \\ <&''"}, "evidence": [{"type": "command", '))
+        $raw | Should -Match '"requires_review": true\}\], "cis_benchmark": \[\], '
         [IO.File]::ReadAllBytes((Join-Path $TestDrive 'v2.json'))[0] | Should -Be 0x7b
+    }
+    It 'writes the exact file that the fleet run on Linux accepts (tests/fixtures/windows-v2.json)' {
+        Mock Get-HostName { 'win1' }
+        Mock Get-OsInfo { [pscustomobject]@{ Name = 'Windows "11" \ Pro'; Version = '10.0.26100' } }
+        $script:Section = 'SMB'
+        Resource 'share' "Bücher 東京 `"x`" \ <&'"
+        Evidence 'Get-SmbShareAccess' "Everyone`tAllow $([char]7)"; Evidence 'Password' 'x' -Redacted
+        Warn "Share 'Bücher 東京' gives Everyone full access" "Revoke-SmbShareAccess -Name 'a' -Force" 6>$null
+        Ok 'SMBv1 server disabled' 6>$null
+        $script:Section = 'Other'; Warn 'No line in checks.tsv' '# Ask the owner' -Status error 6>$null
+        $out = Join-Path $TestDrive 'fixture.json'
+        Write-JsonV2Report $out
+        $text = [IO.File]::ReadAllText($out) -replace '\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', '2026-01-02T03:04:05Z' `
+            -replace '"arch": "[^"]*"', '"arch": "AMD64"' -replace '"version": "\d+\.\d+\.\d+"', '"version": "9.9.9"'
+        $want = [IO.File]::ReadAllText([IO.Path]::Combine($root, 'tests', 'fixtures', 'windows-v2.json')) -replace "`r", ''
+        $text | Should -BeExactly $want
     }
     It 'is valid without findings and names an unknown check after its section' {
         @((Get-V2).findings).Count | Should -Be 0
+        Get-Content (Join-Path $TestDrive 'v2.json') -Raw | Should -Match '(?m)^  "findings": \[\]\n\}\n$'
         $script:Section = 'smb'; Warn 'Module smb failed: x' -Status error 6>$null
         $f = (Get-V2).findings[0]
         $f.check_id | Should -Be 'smb.other'

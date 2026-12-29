@@ -98,7 +98,7 @@ Output:
   --json               JSON report (reports/anzen_TIMESTAMP.json)
   --json-v2            JSON with severity, evidence and ISO 27001 / NIS2 references
                        per finding (reports/anzen-v2_TIMESTAMP.json; with --remote
-                       one file per Linux host)
+                       one file per host)
   --sarif              SARIF 2.1.0 report for GitHub/GitLab code scanning
   --csv                CSV of the findings, with NIST / CIS control references
   --remediate          Generate remediate.sh from current findings
