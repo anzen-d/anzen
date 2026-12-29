@@ -128,14 +128,14 @@ ok()   { echo -e "${GREEN}[ OK ]${NC} $1"; _record "OK"   "$1"; }
 
 # Accepted findings are recorded as INFO (no score penalty, kept in reports)
 _accepted_info() {
-    [ "${QUIET:-false}" = "true" ] || echo -e "${CYAN}[ACPT]${NC} $1 $_ACCEPT_NOTE"
-    _record_as "INFO" "$1" "$1 $_ACCEPT_NOTE" accepted
+    [ "${QUIET:-false}" = "true" ] || echo -e "${CYAN}[ACPT]${NC} ${_SHOWN:-$1} $_ACCEPT_NOTE"
+    _record_as "INFO" "$1" "${_SHOWN:-$1} $_ACCEPT_NOTE" accepted
 }
 
 warn() {
     if _accepted "$1"; then _accepted_info "$1"; return; fi
-    echo -e "${YELLOW}[WARN]${NC} $1$_ACCEPT_NOTE"
-    _record_as "WARN" "$1" "$1$_ACCEPT_NOTE"
+    echo -e "${YELLOW}[WARN]${NC} ${_SHOWN:-$1}$_ACCEPT_NOTE"
+    _record_as "WARN" "$1" "${_SHOWN:-$1}$_ACCEPT_NOTE"
 }
 fail() {
     local _msg="$1"
@@ -148,9 +148,13 @@ fail() {
             return
         fi
     done
-    echo -e "${RED}[FAIL]${NC} $_msg$_ACCEPT_NOTE"
-    _record_as "FAIL" "$_msg" "$_msg$_ACCEPT_NOTE"
+    echo -e "${RED}[FAIL]${NC} ${_SHOWN:-$_msg}$_ACCEPT_NOTE"
+    _record_as "FAIL" "$_msg" "${_SHOWN:-$_msg}$_ACCEPT_NOTE"
 }
+# _masked warn|fail MESSAGE SHOWN — for a message that holds a secret: print and
+# store SHOWN, but keep the ID of MESSAGE, which anzen.accept and the history
+# refer to
+_masked() { local _SHOWN=$3; "$1" "$2"; }
 info() {
     _record "INFO" "$1"
     [ "${QUIET:-false}" = "true" ] && return

@@ -304,6 +304,20 @@ _external() {
     ! grep '^f_' "$CALLS" | grep -q 'hunter2\|c00kie\|urlpassw0rd' || false
 }
 
+@test "external: v1 report and terminal hide found secrets and the target login" {
+    # The IDs in the test below are from before the values were hidden
+    UP=1; _external
+    run run_pentest_external_check
+    ! grep -q 'hunter2\|urlpassw0rd' "$FINDINGS_FILE" || false
+    [[ "$output" != *hunter2* && "$output" != *urlpassw0rd* ]] || false
+    grep -q $'^FAIL\t.*  ↳ Password field: value hidden\t' "$FINDINGS_FILE"
+    PENTEST_TARGET="admin:urlpassw0rd@app.example.com"
+    : > "$FINDINGS_FILE"
+    run run_pentest_external_check
+    ! grep -q 'urlpassw0rd' "$FINDINGS_FILE" || false
+    [[ "$output" != *urlpassw0rd* ]] || false
+}
+
 @test "evidence external: levels and IDs as before" {
     UP=1; _external
     diff <(_v1 | grep -v '^INFO') - <<'V1'

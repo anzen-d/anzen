@@ -82,5 +82,4 @@ controls and NIS2 Article 21(2) points, comma-separated, `-` for none.
 }
 ```
 
-The engine in `engine/` (Python standard library) reads these files. It is
-optional and runs on the controller or a workstation, never on an audited host.
+The file is meant for other programs to read: anzen itself only writes it.

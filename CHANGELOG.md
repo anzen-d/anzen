@@ -32,6 +32,10 @@ All notable changes to this project are documented here. The format follows
   not count as a limit, and an API path without an answer is INFO.
 
 ### Fixed
+- Checks that could not run (packages, debsecan, nmap, `ss`, `ip`, sudo, Samba,
+  containers, unreachable targets) no longer read as OK.
+- An inactive UFW was reported as active.
+- The hardcoded-secret check skipped every file without the `file` command.
 - Kubernetes: a check whose `kubectl` call fails (RBAC, timeout) is now a WARN
   "Could not check ...". Before, every check read the empty answer as OK, so
   an audit without rights showed a clean cluster. A login that could not run
@@ -62,6 +66,10 @@ All notable changes to this project are documented here. The format follows
   a test (SC2314); they now end in `|| false` or count matches.
 
 ### Security
+- `pentest_external`: reports and the terminal no longer show the passwords and
+  tokens found on the target, only their type, nor a login in `--target`. The
+  finding IDs stay the same, except for a login in a target without `http://`,
+  where the ID itself held the password. Old reports still hold the values.
 - `anzen.conf`, the accept file, plugins and custom checks are refused when a
   shared group can write to them, or when another user could replace them
   through their directory. Before, only world-writable files were refused.

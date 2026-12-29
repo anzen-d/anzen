@@ -249,3 +249,19 @@ teardown() {
     run _repeated_findings 3
     [ -z "$output" ]
 }
+
+@test "_masked: shows other text, keeps the ID, and an acceptance still matches" {
+    section "X"
+    fail "found: s3cr3t"; local id; id=$(cut -f4 "$FINDINGS_FILE")
+    : > "$FINDINGS_FILE"
+    run _masked fail "found: s3cr3t" "found: value hidden"
+    [[ "$output" == *"value hidden"* && "$output" != *s3cr3t* ]]
+    [ "$(cut -f1,3,4 "$FINDINGS_FILE")" = $'FAIL\tfound: value hidden\t'"$id" ]
+    : > "$FINDINGS_FILE"
+    ACCEPTED_UNTIL[$id]=2999-01-01 ACCEPTED_REASON[$id]=test
+    run _masked warn "found: s3cr3t" "found: value hidden"
+    [[ "$output" != *s3cr3t* ]]
+    grep -q $'^INFO\t.*value hidden .accepted until' "$FINDINGS_FILE"
+    fail "next finding"
+    grep -q $'^FAIL\t.*next finding' "$FINDINGS_FILE"
+}

@@ -215,7 +215,7 @@ if [ -n "$PENTEST_REMOTE_HOST" ]; then
     $GENERATE_JSON  && RPEN_ARGS+=("--json")
     $GENERATE_TXT   && RPEN_ARGS+=("--txt")
     $QUIET          && RPEN_ARGS+=("--quiet")
-    echo "Running pentest from $PENTEST_REMOTE_HOST → $PENTEST_TARGET ..."
+    echo "Running pentest from $PENTEST_REMOTE_HOST → ${PENTEST_TARGET##*@} ..."
     ssh "$PENTEST_REMOTE_HOST" "bash $RPEN_TMPDIR/anzen.sh $(printf '%q ' "${RPEN_ARGS[@]}")"
     RPEN_RC=$?
     ssh "$PENTEST_REMOTE_HOST" "rm -rf $RPEN_TMPDIR"
