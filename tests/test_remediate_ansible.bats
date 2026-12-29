@@ -23,7 +23,7 @@ setup() {
 }
 
 teardown() {
-    rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"
+    rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "${FINDINGS_FILE}.meta"
 }
 
 need_yaml() { python3 -c 'import yaml' 2>/dev/null || skip "python3-yaml not installed"; }
@@ -314,4 +314,13 @@ EOF
     tail -n +2 /etc/ssh/sshd_config | cmp - "$BATS_TEST_TMPDIR/before"
     cp "$BATS_TEST_TMPDIR/before" /etc/ssh/sshd_config
     rm -rf /var/backups/anzen-remediate-*
+}
+
+@test "ansible: --ansible writes the playbook next to the reports" {
+    run "$ANZEN_DIR/anzen.sh" --check=path_check --quiet --no-color --ansible
+    local f
+    f=$(sed -n 's/^ *Ansible *: \(.*\.yml\) (.*/\1/p' <<< "$output")
+    [ -f "$f" ]
+    grep -q '^- name: Anzen remediation$' "$f"
+    rm -f "$f"
 }
