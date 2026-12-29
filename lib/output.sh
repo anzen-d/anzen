@@ -18,6 +18,12 @@ fi
 
 CURRENT_SECTION="General"
 
+# Stand-ins for lib/finding.sh, so checks can call f_* without it
+if ! declare -F _f_record >/dev/null; then
+    f_check() { :; }; f_resource() { :; }; f_asset() { :; }; f_status() { :; }; f_cvss() { :; }
+    f_evidence() { :; }; f_evidence_redacted() { :; }; _f_record() { :; }
+fi
+
 # _sysctl KEY — value of a kernel parameter; reads /proc/sys directly when the
 # sysctl binary (procps) is missing, as in minimal images
 _sysctl() {
@@ -85,15 +91,17 @@ _accepted() {
     _ACCEPT_NOTE="[accepted until ${ACCEPTED_UNTIL[$id]}: ${ACCEPTED_REASON[$id]}]"
 }
 
-# _record_as LEVEL ID_MESSAGE SHOWN_MESSAGE — keep the ID of the original
-# message when the recorded text gets an acceptance note appended
+# _record_as LEVEL ID_MESSAGE SHOWN_MESSAGE [accepted] — keep the ID of the original
+# message when the recorded text gets an acceptance note appended. Also writes
+# the line for the v2 report (lib/finding.sh)
 _record_as() {
     local id msg=$3
     id=$(_finding_id "$CURRENT_SECTION" "$2")
     # Strip tabs and newlines that would break TSV parsing downstream
     msg="${msg//$'\t'/ }"
     msg="${msg//$'\n'/ }"
-    [ -n "$FINDINGS_FILE" ] && printf '%s\t%s\t%s\t%s\t\n' "$1" "$CURRENT_SECTION" "$msg" "$id" >> "$FINDINGS_FILE"
+    [ -n "$FINDINGS_FILE" ] && printf '%s\t%s\t%s\t%s\t\n' "$1" "$CURRENT_SECTION" "$msg" "$id" >> "$FINDINGS_FILE" && \
+        _f_record "$1" "${4:-}"
 }
 
 # _q VALUE — shell-quote a value for a remedy command. Use it for every name
@@ -121,7 +129,7 @@ ok()   { echo -e "${GREEN}[ OK ]${NC} $1"; _record "OK"   "$1"; }
 # Accepted findings are recorded as INFO (no score penalty, kept in reports)
 _accepted_info() {
     [ "${QUIET:-false}" = "true" ] || echo -e "${CYAN}[ACPT]${NC} $1 $_ACCEPT_NOTE"
-    _record_as "INFO" "$1" "$1 $_ACCEPT_NOTE"
+    _record_as "INFO" "$1" "$1 $_ACCEPT_NOTE" accepted
 }
 
 warn() {

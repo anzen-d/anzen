@@ -27,6 +27,7 @@ sudo ./anzen.sh --html
 | `--html` | HTML report → `reports/anzen_TIMESTAMP.html` |
 | `--txt` | Plain-text report → `reports/anzen_TIMESTAMP.txt` |
 | `--json` | JSON report → `reports/anzen_TIMESTAMP.json` |
+| `--json-v2` | JSON report with one object per finding in the [v2 format](finding-v2.md): severity, evidence, remediation steps, indicative ISO 27001 and NIS2 references → `reports/anzen-v2_TIMESTAMP.json`. With `--output=out.json` and another format it is `out.v2.json`. Local runs only, not with `--remote` |
 | `--output=FILE` | Override output path; with several formats the extension is swapped per format (`out.html`, `out.json`, …) |
 | `--remediate` | Generate `reports/remediate_TIMESTAMP.sh` from findings |
 
