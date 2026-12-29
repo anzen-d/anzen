@@ -9,6 +9,7 @@ therefore appear in the same history and dashboard.
 git clone https://github.com/anzen-d/anzen.git && cd anzen
 sudo ./macos/anzen-macos.sh                    # audit this Mac
 sudo ./macos/anzen-macos.sh --json             # + reports/anzen_<timestamp>.json
+sudo ./macos/anzen-macos.sh --json-v2          # + reports/anzen-v2_<timestamp>.json
 sudo ./macos/anzen-macos.sh --html --sarif --output=/tmp/mac.json   # /tmp/mac.html, /tmp/mac.sarif.json
 sudo ./macos/anzen-macos.sh --history=/Volumes/share/anzen/history   # shared HISTORY_DIR for the dashboard
 ./macos/anzen-macos.sh --check=filevault --check=firewall
@@ -38,11 +39,25 @@ checks were limited.
 | `truststore` | [Distrusted CA certificates](modules.md#trust-stores) (same list as Linux and Windows). **Keychains:** Apple blocks the compromised chain in TLS trust evaluation (Safari, `URLSession`, `nscurl`) while the root stays in `SystemRootCertificates.keychain`. No local command shows that block (`security verify-cert` still reports the root as trusted), so a match there is INFO. A listed certificate that someone added to the System or login keychain is a FAIL. **`/etc/ssl/cert.pem`**, used by `curl`, `git` and `openssl`, does not get Apple's block, so a listed root there is a FAIL. The same goes for Homebrew's bundles, Python `certifi` and Java `cacerts` |
 | `compromise` | Supply-chain indicators (same list as Linux, `lib/data/ioc.tsv`): established connections to known malware servers, the ChainDrop `setup.mjs` loader in `.claude` / `.vscode` project folders under `/Users` |
 
-Options: `--check=MODULE`, `--json`, `--html`, `--txt`, `--sarif`, `--csv`, `--output=FILE`, `--history=DIR`,
+Options: `--check=MODULE`, `--json`, `--json-v2`, `--html`, `--txt`, `--sarif`, `--csv`, `--output=FILE`, `--history=DIR`,
 `--accept=FILE`, `--quiet`, `--no-color`, `--strict`, `--list`, `--version`.
 Exit codes match the other editions: 1 on FAIL, or on WARN with `--strict`.
 With several formats `--output` swaps the extension, as in `anzen.sh`. The
 HTML, TXT and SARIF reports come from the Linux edition's generators.
+
+**JSON v2.** `--json-v2` writes the [v2 format](finding-v2.md) of the Linux
+edition: severity, evidence, remediation steps and indicative ISO 27001 / NIS2
+references per finding. Checks that Linux has too (disk usage, SSH, trust
+stores, malware indicators, updates) keep their Linux check ID, the others start
+with `macos.`.
+
+- A check that could not run has the status `error`, also where the other
+  reports have only an INFO line, an OK or nothing. Examples: files of other
+  users without root, or folders under `/Users` that macOS privacy protection
+  hides from a terminal without Full Disk Access.
+- Advice such as "System Settings → …" is a `manual` step, only commands are
+  `bash` steps.
+- No CIS macOS Benchmark sections: `cis_benchmark` is empty.
 
 **Fleet.** `anzen.sh --remote=admin@mac1,root@web1` audits Macs and Linux hosts
 in one run: anzen detects macOS (`uname -s`) and runs this edition there, as

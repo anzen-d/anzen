@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/anzen-d/anzen/raw/main/schema/finding-v2.schema.json",
   "title": "Anzen finding v2",
-  "description": "Written by `anzen --json-v2` (Linux edition), next to the v1 JSON report, which stays as it is. One object per finding.",
+  "description": "Written by `anzen --json-v2`, next to the v1 JSON report, which stays as it is. One object per finding.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "id", "check_id", "module", "source", "status", "severity", "cvss", "title", "resource", "evidence", "remediation_steps", "iso_27001_control", "nis2_ref", "observed_at"],

@@ -8,10 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - 26 lessons in the HTML report: Kubernetes, Proxmox VE and the docker group.
-- Windows edition: `-JsonV2` writes the finding v2 report; checks that could not
-  run have the status `error`.
+- macOS (`--json-v2`) and Windows (`-JsonV2`) write the finding v2 report too;
+  checks that could not run have the status `error`.
 - `--json-v2`: a JSON report with severity, evidence, remediation steps and
-  indicative ISO 27001:2022 / NIS2 references per finding (Linux edition). The
+  indicative ISO 27001:2022 / NIS2 references per finding. The
   v1 report and the finding IDs do not change. Format: `docs/finding-v2.md`.
 - `lib/data/checks.tsv`: ID, severity, title and CIS section of every check.
 - `controls.tsv` also has ISO/IEC 27001:2022 Annex A and NIS2 Article 21(2)
@@ -35,6 +35,9 @@ All notable changes to this project are documented here. The format follows
   not count as a limit, and an API path without an answer is INFO.
 
 ### Fixed
+- macOS: paths and names from launchd files are quoted in the fix commands, a
+  drop-in file decides `PermitRootLogin` as it does for sshd, and the second SSH
+  fix no longer overwrites the first.
 - Kubernetes capability and memory findings no longer show the Docker lesson.
 - Checks that could not run (packages, debsecan, nmap, `ss`, `ip`, sudo, Samba,
   containers, unreachable targets) no longer read as OK.

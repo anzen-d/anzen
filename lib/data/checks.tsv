@@ -439,3 +439,30 @@ PowerShell	script block logging	powershell.logging.script_block	medium	PowerShel
 PowerShell	^powershell 2	powershell.engine.version2	medium	PowerShell 2.0 can be used to avoid logging	-
 Secure Boot	^secure boot	secureboot.firmware.enabled	medium	Secure Boot is off	-
 Listening Ports	^port |^get-nettcpconnection|^ports listening	network.ports.windows_service	medium	Risky Windows service listens on all interfaces	-
+# ── macOS edition ───────────────────────────────────────────────────────
+# Sections and messages of macos/anzen-macos.sh. A check that Linux has too keeps
+# its Linux ID. No CIS macOS section numbers: not verified.
+System Information	^(system not restarted|time of the last restart)	macos.system.restart	low	Mac not restarted for a long time: updates may wait for it	-
+Software Update	^(criticalupdateinstall|configdatainstall)	macos.updates.security_data	high	Security responses and malware data are not installed automatically	-
+Software Update	^automatic	packages.updates.automatic	medium	Automatic security updates are off	-
+Software Update	recommended update|^pending updates	packages.updates.unclassified	medium	Updates are missing, security or not is unknown	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|1.2.2.1
+XProtect	.	macos.xprotect.age	medium	XProtect malware definitions are old	-
+FileVault	.	macos.filevault.enabled	high	Disk is not encrypted with FileVault	-
+System Integrity Protection	.	macos.sip.enabled	high	System Integrity Protection is off or incomplete	-
+Gatekeeper	.	macos.gatekeeper.enabled	high	Gatekeeper is off: unsigned apps run without a check	-
+Application Firewall	stealth	macos.firewall.stealth	low	Mac answers pings and port probes	-
+Application Firewall	.	macos.firewall.enabled	medium	Application firewall is off	-
+Sharing Services	.	macos.sharing.listening	medium	Remote access or sharing service is open to the network	-
+Accounts	automatic login|auto-login	macos.accounts.auto_login	high	Mac logs a user in without a password	-
+Accounts	^guest account	macos.accounts.guest	low	Guest account is on	-
+Accounts	administrator	macos.accounts.admins	low	Many administrator accounts	-
+Accounts|Screen Lock	^password |^screen lock (off|state)	macos.screenlock.password	medium	No password, or a late one, after sleep or screen saver	-
+Screen Lock	.	macos.screenlock.idle	medium	Screen does not lock by itself, or late	-
+SSH Configuration	^root login over ssh	ssh.daemon.root_login	high	Root can log in over SSH	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|5.1.20
+SSH Configuration	^ssh password authentication	ssh.daemon.password_authentication	medium	SSH accepts passwords	-
+SSH Configuration	^remote login \(ssh\) not listening	macos.ssh.remote_login	low	SSH settings not checked: Remote Login is off	-
+Launch Agents & Daemons	unsigned program	macos.launchd.unsigned	medium	Launch agent or daemon runs an unsigned program	-
+Launch Agents & Daemons	.	macos.launchd.writable	high	Normal users can change what a launch agent or daemon runs	-
+Kernel & System Extensions	.	macos.extensions.kernel	medium	Third-party kernel extension is loaded	-
+Trust Stores	^no certificate stores|could not be read	tls.truststore.distrusted_ca	high	A distrusted CA certificate is trusted	-
+Indicators of Compromise	^indicator list not found	compromise.malware.indicator	critical	Known malware on this host	-
