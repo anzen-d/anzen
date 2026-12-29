@@ -1,30 +1,35 @@
 P	demo	initpriv			<no value>	<no value>	<no value>		
-C	"x:1"							
-I	"x:1"	true	<no value>	<no value>	<no value>			
-E	"busybox:1"	true	<no value>	<no value>	<no value>			
+C	"x:1"								
+I	"x:1"	true	<no value>	<no value>	<no value>				
+E	"busybox:1"	true	<no value>	<no value>	<no value>				
 P	demo	ipc-1			<no value>	<no value>	true		
-C	"agent:1.2"	<no value>	<no value>	<no value>	0			
+C	"agent:1.2"	<no value>	<no value>	<no value>	0				
 P	demo	nightly-29975916-z65ns	"Job"/"nightly-29975916"		<no value>	<no value>	<no value>		
-C	"job:latest"							
+C	"job:latest"								
 P	demo	nightly-29975917-hlw9f	"Job"/"nightly-29975917"		<no value>	<no value>	<no value>		
-C	"job:latest"							
+C	"job:latest"								
 P	demo	web-78c5f4898b-cpzgn	"ReplicaSet"/"web-78c5f4898b"	78c5f4898b	<no value>	<no value>	<no value>		
-C	"registry.example.com:5000/web"	<no value>	<no value>	<no value>	<no value>		"NET_RAW" "CAP_SYS_ADMIN" "NET_BIND_SERVICE" 	
+C	"registry.example.com:5000/web"	<no value>	<no value>	<no value>	<no value>		"NET_RAW" "CAP_SYS_ADMIN" "NET_BIND_SERVICE" 		
 V	"/var/run//"
 V	"/srv/da\nta"
 V	"/etc/"
 P	demo	web-78c5f4898b-wvp6f	"ReplicaSet"/"web-78c5f4898b"	78c5f4898b	<no value>	<no value>	<no value>		
-C	"registry.example.com:5000/web"	<no value>	<no value>	<no value>	<no value>		"NET_RAW" "CAP_SYS_ADMIN" "NET_BIND_SERVICE" 	
+C	"registry.example.com:5000/web"	<no value>	<no value>	<no value>	<no value>		"NET_RAW" "CAP_SYS_ADMIN" "NET_BIND_SERVICE" 		
 V	"/var/run//"
 V	"/srv/da\nta"
 V	"/etc/"
 P	kube-system	etcd-cp1			true	<no value>	<no value>		
-C	"registry.example.com/etcd:3.5.15-0"							
+C	"registry.example.com/etcd:3.5.15-0"								
 P	kube-system	kube-apiserver-cp1			true	<no value>	<no value>		
-C	"registry.example.com/kube-apiserver:v1.31.5"							
+C	"registry.example.com/kube-apiserver:v1.31.5"								
 P	kube-system	kube-scheduler-cp1			<no value>	<no value>	<no value>		
-C	"registry.example.com/kube-scheduler:v1.31.5"							
+C	"registry.example.com/kube-scheduler:v1.31.5"								
 P	kube-system	sys			true	<no value>	<no value>		
-C	"x:1"	true	<no value>	<no value>	<no value>			
+C	"x:1"	true	<no value>	<no value>	<no value>				
 P	safe	good			<no value>	<no value>	<no value>		true	1000000	RuntimeDefault
-C	"x@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"	<no value>	false	<no value>	<no value>		"NET_BIND_SERVICE" 	64Mi
+C	"x@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"	<no value>	false	<no value>	<no value>		"NET_BIND_SERVICE" 	64Mi	
+P	demo	envs			<no value>	<no value>	<no value>		
+C	"x@sha256:0000000000000000000000000000000000000000000000000000000000000000"								"all-keys" 
+I	"x@sha256:0000000000000000000000000000000000000000000000000000000000000000"								"init-key" 
+P	demo	shop-5d5bb5f6b9-p8pln	"ReplicaSet"/"shop-5d5bb5f6b9"	R:5d5bb5f6b9	<no value>	<no value>	true		
+C	"x@sha256:0000000000000000000000000000000000000000000000000000000000000000"								

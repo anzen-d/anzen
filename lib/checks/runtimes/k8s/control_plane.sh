@@ -4,7 +4,9 @@
 # runtimes/k8s/control_plane.sh — flags of the control plane pods (kubeadm)
 # shellcheck disable=SC2034  # "seen" is read by _k8s_none and _k8s_scanned in k8s.sh
 
-_K8S_TPL_CONTROL='{{range .items}}{{with index .metadata.labels "component"}}P{{"\t"}}{{printf "%q" .}}{{end}}{{"\n"}}{{range .spec.containers}}{{range .command}}{{printf "%q" .}}{{"\n"}}{{end}}{{range .args}}{{printf "%q" .}}{{"\n"}}{{end}}{{end}}{{end}}'
+# "P COMPONENT CONTAINER" for each container, "N NAME" for its variables, then
+# the command line, one quoted argument per line
+_K8S_TPL_CONTROL='{{range .items}}{{$c := index .metadata.labels "component"}}{{range .spec.containers}}P{{"\t"}}{{printf "%q" $c}}{{"\t"}}{{printf "%q" .name}}{{"\n"}}{{range .env}}N{{"\t"}}{{printf "%q" .name}}{{"\n"}}{{end}}{{range .command}}{{printf "%q" .}}{{"\n"}}{{end}}{{range .args}}{{printf "%q" .}}{{"\n"}}{{end}}{{end}}E{{"\n"}}{{end}}'
 
 # COMPONENT|ID|FLAG|TEST|VALUE|TEXT. Tests: is, not (a missing flag passes),
 # set, unset, has, lacks (an entry of a comma list; a missing flag fails "has"
@@ -52,28 +54,75 @@ etcd|peer_auto_tls|peer-auto-tls|not|true|--peer-auto-tls is not on
 '
 
 # _k8s_flag_scan — pod commands on stdin; every pod of a component has to pass:
-#   none  COMPONENT                      no pod seen
+#   none    COMPONENT                      no pod seen
+#   hidden  COMPONENT                      a pod does not show its flags
 #   ok|bad|manual  COMPONENT  ID  TEXT  SEEN
+# The flags are read the way the programs do. Kubernetes: "_" is "-", and a list
+# given twice is joined. etcd: one dash is enough. Both: the last value wins
 _k8s_flag_scan() {
     ANZEN_K8S_FLAGS=$_K8S_FLAGS awk -F'\t' '
         function unq(s) { gsub(/^"|"$/, "", s); return s }
-        $1 == "P" { pod++; comp[pod] = unq($2); flag = ""; next }
+        BEGIN {
+            split("profiling use-service-account-credentials service-account-lookup client-cert-auth auto-tls peer-client-cert-auth peer-auto-tls", f, " ")
+            for (i in f) bool[f[i]] = 1
+            split("authorization-mode enable-admission-plugins disable-admission-plugins", f, " ")
+            for (i in f) list[f[i]] = 1
+        }
+        function store(name, v) {
+            if (name in bool) v = v ~ /^(1|t|T|TRUE|true|True)$/ ? "true" : "false"
+            if (name in list) gsub(/\\"/, "", v)
+            val[pod, name] = ((name in list) && ((pod, name) in val)) ? val[pod, name] "," v : v
+            flags[pod]++
+        }
+        # The container of the component: by its name or its program. The other
+        # containers of the pod do not count. Without one the flags are hidden
+        function close_pod(    p, found) {
+            for (p = first; p <= pod; p++) if (match_name[p] || program[p] == comp[p]) found = 1
+            for (p = first; p <= pod; p++) {
+                if (found && !(match_name[p] || program[p] == comp[p])) { comp[p] = ""; continue }
+                if (!found || !flags[p] || (program[p] != "" && program[p] != comp[p]) || \
+                    (p, "config-file") in val) hidden[comp[p]] = 1
+            }
+            first = pod + 1
+        }
+        BEGIN { first = 1 }
+        $1 == "P" { pod++; comp[pod] = unq($2); match_name[pod] = unq($3) == comp[pod]; flag = ""; start = 1; next }
+        $1 == "E" { close_pod(); next }
         pod == 0 || $0 == "" { next }
+        $1 == "N" {
+            name = unq($2)
+            if (comp[pod] == "etcd" && sub(/^ETCD_/, "", name)) {
+                name = tolower(name); gsub(/_/, "-", name); env[pod, name] = 1
+                if (name == "config-file") hidden["etcd"] = 1
+            }
+            next
+        }
         {
             arg = unq($0)
-            if (arg ~ /^--/) {
+            # Kubernetes puts the value of a variable in the place of $(NAME)
+            if (index(arg, "$(")) hidden[comp[pod]] = 1
+            if (start && arg !~ /^-/) { program[pod] = arg; sub(/^.*\//, "", program[pod]); start = 0; next }
+            start = 0
+            if (comp[pod] == "etcd") sub(/^-+/, "--", arg)
+            if (arg ~ /^--./) {
                 sub(/^--/, "", arg); eq = index(arg, "=")
                 flag = eq ? substr(arg, 1, eq - 1) : arg
-                val[pod, flag] = eq ? substr(arg, eq + 1) : "true"
-                if (eq) flag = ""
-            } else if (flag != "") { val[pod, flag] = arg; flag = "" }
+                if (comp[pod] != "etcd") gsub(/_/, "-", flag)
+                if (eq) { store(flag, substr(arg, eq + 1)); flag = "" }
+                # "--profiling false" means true: only "=" gives a switch a value
+                else if (flag in bool) { store(flag, "true"); flag = "" }
+                else { val[pod, flag] = ((pod, flag) in val) ? val[pod, flag] : ""; flags[pod]++ }
+            } else if (flag != "") {
+                if (val[pod, flag] == "") delete val[pod, flag]
+                store(flag, arg); flag = ""
+            }
         }
         function passes(p, name, test, want,    v, there, listed) {
             there = (p, name) in val; v = there ? val[p, name] : ""
             listed = index("," v ",", "," want ",") > 0
             if (test == "is") return v == want
             if (test == "not") return v != want
-            if (test == "set") return v != "" && v != "true"
+            if (test == "set") return v != ""
             if (test == "unset") return !there
             if (test == "has") return listed
             if (test == "lacks") return !listed
@@ -92,12 +141,17 @@ _k8s_flag_scan() {
                     here++
                     v = ((p, f[3]) in val) ? "--" f[3] "=" val[p, f[3]] : "--" f[3] " is not set"
                     if (index("; " seen "; ", "; " v "; ") == 0) seen = seen (seen == "" ? "" : "; ") v
-                    # The modes can be in a file on the node instead
-                    if (f[3] == "authorization-mode" && ((p, "authorization-config") in val)) unsure = 1
+                    # The modes can be in a file on the node, the scheduler
+                    # ignores --profiling with a file, etcd reads its environment
+                    if ((f[3] == "authorization-mode" && ((p, "authorization-config") in val)) || \
+                        (f[1] == "kube-scheduler" && f[3] == "profiling" && ((p, "config") in val)) || \
+                        (!((p, f[3]) in val) && ((p, f[3]) in env))) unsure = 1
                     else if (!passes(p, f[3], f[4], f[5])) bad = 1
                 }
                 if (!here) { if (!(f[1] in told)) print "none\t" f[1]; told[f[1]] = 1; continue }
-                print (bad ? "bad" : unsure ? "manual" : "ok") "\t" f[1] "\t" f[2] "\t" f[6] "\t" seen
+                # One pod that hides its flags is enough: no result is sure
+                if (f[1] in hidden) { if (!(f[1] in told)) print "hidden\t" f[1]; told[f[1]] = 1; continue }
+                print (bad ? "bad" : unsure ? "manual" : "ok") "\t" f[1] "\t" f[2] "\t" f[6] "\t" substr(seen, 1, 500)
             }
             print "end"
         }' | tr '\\' '%'
@@ -113,6 +167,11 @@ _k8s_control_plane_checks() {
     while IFS=$'\t' read -r result component id text value; do
         [ "$result" = end ] && { seen[end]=1; continue; }
         if [ "$result" = none ]; then missing+="${missing:+, }$component"; continue; fi
+        if [ "$result" = hidden ]; then
+            _k8s_f k8s.control_plane.visible k8s.component "$component"; f_status manual
+            info "[k8s] Flags not checked, the pod does not show them (script, variables or a configuration file): $component"
+            continue
+        fi
         _k8s_f "k8s.${component//-/_}.$id" k8s.component "$component"
         f_evidence api "kubectl get pods -n kube-system" "$value"
         case "$result" in
@@ -120,7 +179,10 @@ _k8s_control_plane_checks() {
             bad) warn "[k8s] $component does not have the expected setting: $text"
                  remedy "# On each control plane node edit /etc/kubernetes/manifests/$component.yaml. Seen: $value" ;;
             *)   f_status manual
-                 info "[k8s] $component reads its authorization modes from a file, check there: $text" ;;
+                 case "$id" in
+                     authz_*) info "[k8s] $component reads its authorization modes from a file, check there: $text" ;;
+                     *) info "[k8s] $component takes this setting from a file or its environment, check there: $text" ;;
+                 esac ;;
         esac
     done < <(_k8s_flag_scan <<< "$_K8S_OUT")
     _k8s_scanned k8s.control_plane.visible "control plane flags"

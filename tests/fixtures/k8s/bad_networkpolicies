@@ -1,7 +1,31 @@
+N	any-ip
+P	any-ip	Ingress Egress 
+Ingress	0.0.0.0/0 	
+Egress	::/0 	
+N	any-ns
+P	any-ns	Ingress Egress 
+Ingress	all 	
+Egress	all 	
+N	any-port
+P	any-port	Ingress Egress 
+Ingress		any- 
+Egress		1-65535 
 N	demo
+N	dns
+P	dns	Ingress Egress 
+Egress		53- 
+N	half
+P	half	Ingress Egress 
+Ingress	0.0.0.0/1 128.0.0.0/1 	
 N	open
+P	open	Ingress 
+Ingress		
 N	open
+P	open	Ingress Egress 
 N	safe
-open	Ingress 	x	
-open	Ingress Egress 		
-safe	Ingress Egress 		
+P	safe	Ingress Egress 
+Egress		53- 
+N	some-ns
+P	some-ns	Ingress Egress 
+Ingress	some some 10.0.0.0/8 	
+Egress	some 	

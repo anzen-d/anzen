@@ -91,7 +91,7 @@ _k8s_etcd_encrypted() {
 }
 
 _k8s_checks() {
-    local _K8S_OUT="" _K8S_CLUSTER
+    local _K8S_OUT="" _K8S_CLUSTER _K8S_ADMIN_OK=false _K8S_ENV_OK=false
     _K8S_CLUSTER=$(_k8s_cluster)
 
     # ── API server access ─────────────────────────────────────────────────────
@@ -116,8 +116,11 @@ _k8s_checks() {
     # ── RBAC: cluster-admin bindings outside kube-system ─────────────────────
     local binding subjects found
     if _k8s_get "cluster-admin bindings" k8s.rbac.cluster_admin_binding clusterrolebindings \
-        -o jsonpath='{range .items[?(@.roleRef.name=="cluster-admin")]}{.metadata.name}{"\t"}{range .subjects[*]}{.kind}/{.name}{" "}{end}{"\n"}{end}'
+        -o go-template='{{range .items}}{{if eq .roleRef.name "cluster-admin"}}{{printf "%q" .metadata.name}}{{"\t"}}{{range .subjects}}{{.kind}}/{{printf "%q" .name}} {{end}}{{"\n"}}{{end}}{{end}}'
     then
+        # Names may hold a newline or a tab: quoted by the template, and the
+        # escape is shown as "%", which no binding name can hold
+        _K8S_OUT=$(sed 's/\\\\/\x01/g; s/\\"/%/g; s/"//g; s/\\/%/g; s/\x01/\\/g' <<< "$_K8S_OUT")
         found=false
         while IFS=$'\t' read -r binding subjects; do
             [ -z "$binding" ] && continue
@@ -129,9 +132,11 @@ _k8s_checks() {
             _k8s_f k8s.rbac.cluster_admin_binding k8s.clusterrolebinding "$binding"
             f_evidence api "kubectl get clusterrolebindings" "$subjects"
             warn "[k8s] cluster-admin binding: $binding ($subjects)"
-            remedy "kubectl delete clusterrolebinding $(_q "$binding")  # review first"
+            if [[ "$binding" == *%* ]]; then remedy "# Its name holds control characters: find it with kubectl get clusterrolebindings -o json"
+            else remedy "kubectl delete clusterrolebinding $(_q "$binding")  # review first"; fi
         done <<< "$_K8S_OUT"
-        $found || _k8s_pass k8s.rbac.cluster_admin_binding "No unexpected cluster-admin bindings"
+        # OK comes from k8s/rbac.sh, when the other bindings give none either
+        $found || _K8S_ADMIN_OK=true
     fi
 
     # ── Privileged / host-network pods ────────────────────────────────────────
@@ -191,8 +196,9 @@ _k8s_checks() {
     # ── Secrets mounted as env vars ───────────────────────────────────────────
     local env_secrets
     if _k8s_get "secrets in environment variables" k8s.pods.secrets_in_env pods --all-namespaces \
-        -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\t"}{range .spec.containers[*]}{range .env[*]}{.valueFrom.secretKeyRef.name}{" "}{end}{end}{"\n"}{end}'
+        -o go-template='{{range .items}}{{.metadata.namespace}}/{{.metadata.name}}{{"\t"}}{{range .spec.containers}}{{range .env}}{{with .valueFrom}}{{with .secretKeyRef}}{{printf "%q" .name}}{{end}}{{end}} {{end}}{{end}}{{"\n"}}{{end}}'
     then
+        _K8S_OUT=$(tr '\\' '%' <<< "$_K8S_OUT" | tr -d '"')
         env_secrets=$(grep -v $'\t *$' <<< "$_K8S_OUT" | grep -v "^kube-system/" || true)
         if [ -n "$env_secrets" ]; then
             while IFS=$'\t' read -r pod secrets; do
@@ -203,7 +209,8 @@ _k8s_checks() {
                 remedy "# Mount secrets as volumes instead of env vars in $pod"
             done <<< "$env_secrets"
         else
-            _k8s_pass k8s.pods.secrets_in_env "No secrets exposed as environment variables"
+            # OK comes from k8s/pods.sh, which reads envFrom and init containers
+            _K8S_ENV_OK=true
         fi
     fi
 
