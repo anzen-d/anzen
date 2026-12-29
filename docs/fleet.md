@@ -18,6 +18,9 @@ installation needed. Give one host or a comma-separated fleet:
   locally — regression alerts are per host, and the dashboard shows the fleet.
 - Requested reports (`--html`, `--txt`, `--json`, `--sarif`) come back to
   `--output` (one host) or `reports/anzen_<host>_<timestamp>.<ext>`.
+- `--json-v2` adds one [v2 report](finding-v2.md) per Linux host: `--output`
+  (one host) or `reports/anzen-v2_<host>_<timestamp>.json`, mode 600. See
+  [v2 reports of a fleet](#v2-reports-of-a-fleet).
 - Pass-through flags: `--check`, `--parallel`, `--strict`, `--quiet`,
   `--no-color`, `--target`, `--wan`, `--resolve-to`.
 - Exit code is the worst across hosts; 255 means a host could not be reached.
@@ -47,6 +50,27 @@ From a Windows machine you can also use PowerShell remoting instead:
 `windows\anzen.ps1 -Remote pc1,pc2 -History <dir>` (see
 [Windows edition](windows.md#fleet--remote)). Point `-History` at the Linux
 `HISTORY_DIR` (for example an SMB share) and the dashboard shows both.
+
+### v2 reports of a fleet
+
+```bash
+./anzen.sh --remote=root@web1.example.com,root@db1.example.com --json-v2
+```
+
+Each file names its host as the asset `host/<hostname>`, the same ID as in a
+local run, so the files of all hosts can go into one report. When two hosts
+have the same hostname, the second gets the name you gave in `--remote`
+(`host/db1.example.com`) and anzen says so. Give the hosts in the same order
+each time, or better, give them different hostnames.
+
+A v2 report from a host is not trusted. It is saved only when it is at most
+20 MB, every line has the exact layout anzen writes, and it speaks for its own
+hostname: a finding for another `host/...` is refused. Findings for other kinds
+of asset, such as `cluster/prod`, are accepted as the host reports them.
+
+A report that is missing or refused gives a `[WARN]` line on stderr with the
+host and the reason. The v1 result, the exit code and the other hosts do not
+change. macOS and Windows hosts have no v2 report yet; anzen says so for each.
 
 ## Push agents
 

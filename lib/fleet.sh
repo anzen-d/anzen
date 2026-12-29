@@ -10,7 +10,8 @@
 # local accept file; run it with --json; fetch the JSON; remove the dir. Then,
 # locally: store the JSON in HISTORY_DIR/<host>/, notify per host (NOTIFY_ON),
 # rebuild the dashboard once and send one heartbeat. History, notification and
-# dashboard settings never leave this machine.
+# dashboard settings never leave this machine. With --json-v2 each host's v2
+# report is checked and saved in reports/ too.
 
 # Scan settings shipped to remote hosts (see config.sh)
 _FLEET_KEYS="DISK_WARN_PCT DISK_FAIL_PCT MEM_WARN_PCT MEM_FAIL_PCT FAIL_LOGIN_OK FAIL_LOGIN_WARN
@@ -34,9 +35,19 @@ _fleet_conf() {
 # _fleet_json_field FILE KEY — top-level string value from a JSON report
 _fleet_json_field() { sed -n "s/^  \"$2\": \"\\(.*\\)\",\$/\\1/p" "$1" | head -1; }
 
-# Report formats requested locally, as remote file extensions (json always)
+# Editions that can write a v2 report. To add one: its script must take
+# --json-v2 and write the exact lines of generate_json_v2_report. macOS needs
+# only its path here; Windows also a flag in _FLEET_PS_BOOTSTRAP and v2.json in
+# the "case $name" of _fleet_run_windows
+_FLEET_V2_EDITIONS=" anzen.sh "
+# A v2 report is a few times the size of the v1 one (about 1 MB on a large host)
+_FLEET_V2_MAX=$((20 * 1024 * 1024))
+
+# Report formats requested locally, as remote file extensions (json always).
+# _FLEET_ED is the edition that runs on the current host
 _fleet_formats() {
     echo json
+    ${GENERATE_JSON_V2:-false} && [[ $_FLEET_V2_EDITIONS == *" $_FLEET_ED "* ]] && echo v2.json
     ${GENERATE_HTML:-false}  && echo html
     ${GENERATE_TXT:-false}   && echo txt
     ${GENERATE_SARIF:-false} && echo sarif.json
@@ -126,8 +137,10 @@ _fleet_run_host() {
     # takes only these flags; Windows has no uname
     local os; os=$("${_FLEET_SSH[@]}" "$host" "uname -s" 2>/dev/null)
     local ed=""
+    _FLEET_ED=anzen.sh
     if [ -z "$os" ] && _fleet_is_windows "$host"; then ed=windows/anzen.ps1
     elif [ "$os" = Darwin ]; then ed=macos/anzen-macos.sh; fi
+    [ -n "$ed" ] && _FLEET_ED=$ed
     if [ -n "$ed" ] && [ ! -f "$ANZEN_DIR/$ed" ]; then
         echo "ERROR: $host: $ANZEN_DIR/$ed is missing (needed for this host's OS)" >&2
         return 255
@@ -163,7 +176,7 @@ _fleet_run_host() {
     done
     local ext fmt_flags=""
     for ext in $(_fleet_formats); do
-        case $ext in json) fmt_flags+=" --json" ;; html) fmt_flags+=" --html" ;;
+        case $ext in json) fmt_flags+=" --json" ;; v2.json) fmt_flags+=" --json-v2" ;; html) fmt_flags+=" --html" ;;
                      txt) fmt_flags+=" --txt" ;; sarif.json) fmt_flags+=" --sarif" ;;
                      csv) fmt_flags+=" --csv" ;; esac
     done
@@ -179,11 +192,47 @@ _fleet_run_host() {
     fi
     rc=$?
     for ext in $(_fleet_formats); do
+        if [ "$ext" = v2.json ]; then
+            # One byte over the limit is enough to see that it is too big
+            "${_FLEET_SSH[@]}" "$host" "cat $qtmp/out.$ext" 2>/dev/null | head -c "$((_FLEET_V2_MAX + 1))" > "$work/out.$ext"
+            continue
+        fi
         "${_FLEET_SSH[@]}" "$host" "cat $qtmp/out.$ext" > "$work/out.$ext" 2>/dev/null
     done
     "${_FLEET_SSH[@]}" "$host" "rm -rf $qtmp"
     [ -s "$work/out.json" ] || { echo "ERROR: $host: no JSON report produced" >&2; return 255; }
     return "$rc"
+}
+
+# _fleet_check_v2 HOST WORKDIR HOSTNAME — check the v2 report of HOST and write
+# it to WORKDIR/ok.v2.json. HOSTNAME is the one in its v1 report. Every reason
+# for not having a v2 report is printed; the v1 result does not depend on it
+_fleet_check_v2() {
+    local host=$1 f="$2/out.v2.json" name=$3 target=${1#*@} id
+    if [[ $_FLEET_V2_EDITIONS != *" $_FLEET_ED "* ]]; then
+        echo "[WARN] $host: no v2 report, $_FLEET_ED does not write one (v1 report only)" >&2
+        return 1
+    fi
+    if [ ! -s "$f" ]; then
+        echo "[WARN] $host: no v2 report came back" >&2; return 1
+    fi
+    if [ "$(wc -c < "$f")" -gt "$_FLEET_V2_MAX" ]; then
+        echo "[WARN] $host: v2 report not saved, it is larger than $((_FLEET_V2_MAX / 1024 / 1024)) MB" >&2; return 1
+    fi
+    # Two hosts with one hostname would become one asset in a joint report
+    id="host/$name"
+    if [[ $_FLEET_V2_IDS == *$'\n'"$id"$'\n'* ]]; then
+        if [[ $_FLEET_V2_IDS == *$'\n'"host/$target"$'\n'* ]]; then
+            echo "[WARN] $host: v2 report not saved, another host already has the asset ID host/$target" >&2; return 1
+        fi
+        id="host/$target"
+        echo "[WARN] $host: another host reported the same hostname, its asset ID in the v2 report is $id" >&2
+    fi
+    if ! check_json_v2_report "$f" "$name" "$id" > "$2/ok.v2.json"; then
+        rm -f "$2/ok.v2.json"
+        echo "[WARN] $host: v2 report not saved, it is not a valid anzen report of this host" >&2; return 1
+    fi
+    _FLEET_V2_IDS+="$id"$'\n'
 }
 
 # run_fleet HOSTS ARGS... — HOSTS comma-separated [user@]host; prints per-host
@@ -193,7 +242,8 @@ run_fleet() {
     local -a list
     IFS=',' read -ra list <<< "$hosts"
 
-    local h worst=0 rc work json name prev new nf score ext dest
+    local h worst=0 rc work json name prev new nf score ext dest base n
+    local _FLEET_ED="" _FLEET_V2_IDS=$'\n'
     for h in "${list[@]}"; do
         # Reject anything that isn't [user@]hostname with safe characters only
         if [[ ! "$h" =~ ^([a-zA-Z0-9._-]+@)?[a-zA-Z0-9._-]+$ ]]; then
@@ -211,7 +261,9 @@ run_fleet() {
         rc=$?
         if [ "$rc" -ne 255 ]; then
             name=$(_fleet_json_field "$json" hostname)
-            name=${name:-${h#*@}}
+            ${GENERATE_JSON_V2:-false} && _fleet_check_v2 "$h" "$work" "$name"
+            # The name becomes a directory and a file name here
+            case $name in ''|.*|*/*|*[[:cntrl:]]*) name=${h#*@} ;; esac
             nf=$(sed -n 's/^  "summary": {"fail": \([0-9]*\),.*/\1/p' "$json")
             score=$(sed -n 's/.*"score": \([0-9]*\)}.*/\1/p' "$json" | head -1)
             new=""
@@ -230,13 +282,34 @@ run_fleet() {
                 saved+=("$ext")
             done
             for ext in "${saved[@]}"; do
-                [ -s "$work/out.$ext" ] || continue
+                if [ "$ext" = v2.json ]; then
+                    [ -s "$work/ok.v2.json" ] || continue
+                else
+                    [ -s "$work/out.$ext" ] || continue
+                fi
                 if [ "${#list[@]}" -eq 1 ] && [ -n "${OUTPUT_FILE:-}" ]; then
                     dest=$OUTPUT_FILE
                     [ "${#saved[@]}" -gt 1 ] && dest="${OUTPUT_FILE%.*}.$ext"
                 else
                     mkdir -p "$REPORT_DIR"
                     dest="$REPORT_DIR/anzen_${name%%.*}_${TIMESTAMP}.$ext"
+                    if [ "$ext" = v2.json ]; then
+                        # Full name, and a number when two hosts share it: no
+                        # report may replace the one of another host
+                        base="$REPORT_DIR/anzen-v2_${name//[^A-Za-z0-9._-]/_}_$TIMESTAMP"
+                        dest="$base.json"; n=1
+                        while [ -e "$dest" ]; do dest="$base-$n.json"; n=$((n + 1)); done
+                    fi
+                fi
+                if [ "$ext" = v2.json ]; then
+                    # Owner only: a new file, never the mode or link of an old one
+                    [ ! -f "$dest" ] || rm -f -- "$dest"
+                    if (umask 077; cat "$work/ok.v2.json" > "$dest"); then
+                        echo -e "${BOLD}${CYAN}  JSON v2   : $dest${NC}"
+                    else
+                        echo "[WARN] $h: could not write the v2 report to $dest" >&2
+                    fi
+                    continue
                 fi
                 cp "$work/out.$ext" "$dest" && echo -e "${BOLD}${CYAN}  Report    : $dest${NC}"
             done

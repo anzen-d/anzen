@@ -97,7 +97,8 @@ Output:
   --txt                Plain text report (reports/anzen_TIMESTAMP.txt)
   --json               JSON report (reports/anzen_TIMESTAMP.json)
   --json-v2            JSON with severity, evidence and ISO 27001 / NIS2 references
-                       per finding (reports/anzen-v2_TIMESTAMP.json; local runs only)
+                       per finding (reports/anzen-v2_TIMESTAMP.json; with --remote
+                       one file per Linux host)
   --sarif              SARIF 2.1.0 report for GitHub/GitLab code scanning
   --csv                CSV of the findings, with NIST / CIS control references
   --remediate          Generate remediate.sh from current findings
@@ -180,8 +181,8 @@ EOF
     esac
 done
 
-if $GENERATE_JSON_V2 && [ -n "$REMOTE_HOST$PENTEST_REMOTE_HOST" ]; then
-    echo "[WARN] --json-v2 works for local runs only, no v2 report from the remote host" >&2
+if $GENERATE_JSON_V2 && [ -n "$PENTEST_REMOTE_HOST" ]; then
+    echo "[WARN] --json-v2 does not work with --remote-pentest, no v2 report from the remote host" >&2
 fi
 
 export QUIET NO_COLOR PENTEST_TARGET PENTEST_WAN PENTEST_RESOLVE_IP OFFLINE
