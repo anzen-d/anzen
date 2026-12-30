@@ -275,13 +275,18 @@ if [ "$AGENT_MODE" != op ] && [ -z "$EXPLAIN" ] && [ "$EUID" -ne 0 ] && ! sudo -
 fi
 
 # ── Findings temp file ────────────────────────────────────────────────────────
-FINDINGS_FILE=$(umask 077; mktemp /tmp/anzen_findings.XXXXXX)
+# In a directory of its own: the files next to it (.tmp, .times, .meta, .run)
+# have fixed names, and in /tmp another user could put a link there first
+RUN_DIR=$(umask 077; mktemp -d /tmp/anzen_findings.XXXXXX) || {
+    echo "ERROR: could not create a temporary directory in /tmp" >&2; exit 1; }
+trap 'rm -rf "$RUN_DIR"' EXIT
+FINDINGS_FILE="$RUN_DIR/findings"
 # Per-module run time, "MODULE<TAB>SECONDS" (summary and JSON report)
 TIMES_FILE="${FINDINGS_FILE}.times"
-export FINDINGS_FILE TIMES_FILE
-trap 'rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "${FINDINGS_FILE}.meta" "${FINDINGS_FILE}.run" "$TIMES_FILE"' EXIT
-# Details for the v2 report: owner only, and never through an existing link
-( umask 077; set -C; : > "${FINDINGS_FILE}.meta"; : > "${FINDINGS_FILE}.run" ) || exit 1
+# Removed when a finding could not be written: that also works on a full disk
+FINDINGS_COMPLETE="$RUN_DIR/complete"
+export FINDINGS_FILE TIMES_FILE FINDINGS_COMPLETE
+( umask 077; : > "$FINDINGS_FILE"; : > "${FINDINGS_FILE}.meta"; : > "${FINDINGS_FILE}.run"; : > "$FINDINGS_COMPLETE" ) || exit 1
 
 # ── Load libraries ────────────────────────────────────────────────────────────
 source "$ANZEN_DIR/lib/os_detect.sh"
@@ -495,8 +500,8 @@ _run_module() {
 
 # ── Run checks ────────────────────────────────────────────────────────────────
 if $PARALLEL; then
-    PARALLEL_DIR=$(umask 077; mktemp -d /tmp/anzen_parallel.XXXXXX)
-    trap 'rm -rf "$PARALLEL_DIR" "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "${FINDINGS_FILE}.meta" "${FINDINGS_FILE}.run" "$TIMES_FILE"' EXIT
+    PARALLEL_DIR="$RUN_DIR/parallel"
+    mkdir "$PARALLEL_DIR" || exit 1
 
     for mod in "${ALL_MODULES[@]}"; do
         _should_run "$mod" || continue
@@ -513,7 +518,7 @@ if $PARALLEL; then
     for mod in "${ALL_MODULES[@]}"; do
         [ -f "$PARALLEL_DIR/${mod}.out" ] && cat "$PARALLEL_DIR/${mod}.out"
         # shellcheck disable=SC2031
-        [ -f "$PARALLEL_DIR/${mod}.findings" ] && cat "$PARALLEL_DIR/${mod}.findings" >> "$FINDINGS_FILE"
+        [ ! -f "$PARALLEL_DIR/${mod}.findings" ] || cat "$PARALLEL_DIR/${mod}.findings" >> "$FINDINGS_FILE" || rm -f "$FINDINGS_COMPLETE"
         # shellcheck disable=SC2031
         [ -f "$PARALLEL_DIR/${mod}.findings.meta" ] && cat "$PARALLEL_DIR/${mod}.findings.meta" >> "${FINDINGS_FILE}.meta"
         # shellcheck disable=SC2031
@@ -536,6 +541,15 @@ fi
     done
     for mod in "${UNLOADED_MODULES[@]}"; do printf 'failed\t%s\n' "$mod"; done
 } >> "${FINDINGS_FILE}.run"
+
+# No score, history or heartbeat from a part of the findings
+if [ ! -e "$FINDINGS_COMPLETE" ]; then
+    echo "ERROR: findings were lost, /tmp is full or not writable. No report from this run" >&2
+    exit 1
+fi
+_dead=$(sed -n 's/^failed\t//p' "${FINDINGS_FILE}.run" | paste -sd' ' -)
+[ -z "$_dead" ] || echo "[WARN] Modules that did not run to the end, their findings are missing: $_dead" >&2
+unset _dead
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 print_summary

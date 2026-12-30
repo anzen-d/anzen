@@ -100,8 +100,14 @@ _record_as() {
     # Strip tabs and newlines that would break TSV parsing downstream
     msg="${msg//$'\t'/ }"
     msg="${msg//$'\n'/ }"
-    [ -n "$FINDINGS_FILE" ] && printf '%s\t%s\t%s\t%s\t\n' "$1" "$CURRENT_SECTION" "$msg" "$id" >> "$FINDINGS_FILE" && \
+    [ -n "$FINDINGS_FILE" ] || return 1
+    if printf '%s\t%s\t%s\t%s\t\n' "$1" "$CURRENT_SECTION" "$msg" "$id" >> "$FINDINGS_FILE"; then
         _f_record "$1" "${4:-}"
+    else
+        # anzen.sh then stops: a missing finding must not raise the score
+        [ -z "${FINDINGS_COMPLETE:-}" ] || rm -f "$FINDINGS_COMPLETE"
+        return 1
+    fi
 }
 
 # _q VALUE — shell-quote a value for a remedy command. Use it for every name

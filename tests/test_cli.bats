@@ -143,3 +143,33 @@ teardown() {
     [[ "$output" == *"module 'ssh' is already loaded — skipping"* ]]
     [[ "$output" != *"fake ssh check"* ]]
 }
+
+# _custom NAME BODY — a custom module for --check=NAME, config in $OUT_DIR/c.conf
+_custom() {
+    mkdir -p "$OUT_DIR/cc"
+    printf 'run_%s_check() { section "Site X"; %s; }\n' "$1" "$2" > "$OUT_DIR/cc/$1.sh"
+    printf 'CUSTOM_CHECKS_DIR=%s\n' "$OUT_DIR/cc" > "$OUT_DIR/c.conf"
+    chmod 600 "$OUT_DIR/c.conf"
+}
+
+@test "no temp dir, or findings that could not be written: an error, not a clean score" {
+    _custom site_x 'rm "$FINDINGS_FILE"; mkdir "$FINDINGS_FILE"; fail "lost"'
+    local p
+    for p in "" --parallel; do
+        run "$ANZEN_DIR/anzen.sh" --config="$OUT_DIR/c.conf" --check=site_x --json --output="$OUT_DIR/r.json" $p
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"ERROR: findings were lost"* ]]
+        [[ "$output" != *"Score:"* ]] && [ ! -e "$OUT_DIR/r.json" ]
+    done
+    mkdir "$OUT_DIR/bin"; printf '#!/bin/sh\nexit 1\n' > "$OUT_DIR/bin/mktemp"; chmod +x "$OUT_DIR/bin/mktemp"
+    cd "$OUT_DIR"
+    PATH="$OUT_DIR/bin:$PATH" run "$ANZEN_DIR/anzen.sh" --check=path_check
+    [ "$status" -eq 1 ]
+    [[ "$output" != *"Score:"* ]] && [ ! -e .meta ]
+}
+
+@test "a module that dies is named, also with --parallel" {
+    _custom site_x 'ok "one"; exit 0'
+    run "$ANZEN_DIR/anzen.sh" --config="$OUT_DIR/c.conf" --check=site_x --parallel
+    [[ "$output" == *"did not run to the end, their findings are missing: site_x"* ]]
+}
