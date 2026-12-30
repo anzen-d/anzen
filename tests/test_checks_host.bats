@@ -280,3 +280,41 @@ _conf() {
 }
 
 # ── distribution, services ───────────────────────────────────────────────────
+
+@test "os: a derivative takes the family from ID_LIKE" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/os_detect.sh"
+    printf 'ID=nobara\nID_LIKE="rhel centos fedora"\n' > "$T/etc/os-release"; detect_os; [ "$OS_FAMILY" = rhel ]
+    printf 'ID=example\nID_LIKE="myos debian"\n' > "$T/etc/os-release"; detect_os; [ "$OS_FAMILY" = debian ]
+    printf 'ID=opensuse-example\nID_LIKE="opensuse suse"\n' > "$T/etc/os-release"; detect_os; [ "$OS_FAMILY" = suse ]
+    printf 'ID=example\n' > "$T/etc/os-release"; detect_os; [ "$OS_FAMILY" = other ]
+}
+
+@test "os: the sbin directories are searched, path_check still sees the old PATH" {
+    run env PATH=/usr/bin:/bin bash -c 'source "$1"; echo "$PATH|$_ANZEN_PATH"' _ "$ANZEN_DIR/lib/os_detect.sh"
+    [ "$output" = "/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin|/usr/bin:/bin" ]
+}
+
+@test "auditd: without systemctl the state comes from rc-service" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/os_detect.sh"
+    command() { case "$2" in systemctl) return 1 ;; auditctl|rc-service) return 0 ;; *) builtin command "$@" ;; esac; }
+    # shellcheck disable=SC2329
+    systemctl() { return 127; }
+    # shellcheck disable=SC2329
+    auditctl() { :; }
+    # shellcheck disable=SC2329
+    rc-service() { case "$1" in auditd|ntpd) return 0 ;; *) return 1 ;; esac; }
+    _run auditd
+    _has '^OK	[^	]*	auditd is running'; _has '^OK	[^	]*	ntpd active'
+    _hasnt 'No NTP service'
+}
+
+@test "auditd: a container has no clock of its own" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/checks/auditd.sh"
+    _svc_state() { echo inactive; return 1; }
+    command() { case "$2" in chronyc|ntpq) return 1 ;; *) builtin command "$@" ;; esac; }
+    _in_container() { return 0; }; run_auditd_check > /dev/null 2>&1 || true; _hasnt 'No NTP service'
+    _in_container() { return 1; }; run_auditd_check > /dev/null 2>&1 || true; _has '^FAIL	[^	]*	No NTP service'
+}
