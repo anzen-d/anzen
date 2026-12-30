@@ -129,6 +129,30 @@ _npm_host() {
     grep -q "^WARN	.*admin UI port 81" "$FINDINGS_FILE"
 }
 
+@test "nginx_proxy_manager: access control of one location is not that of the host" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/plugins/nginx_proxy_manager.sh"
+    ss() { :; }
+    local tls=$'listen 443 ssl;\n    include conf.d/include/force-ssl.conf;\n'
+    _npm_host 1 part.lan.example "$tls"$'  location /admin {\n    if ($x) { return 403; }\n    deny all;\n  }\n  location / {\n    include conf.d/include/proxy.conf;\n  }'
+    _npm_host 2 root.lan.example "$tls"$'  location ~* \\.css$ {\n    expires 1d;\n  }\n  location / {\n    deny all;\n  }'
+    NPM_DATA_DIR="$T/npm" run_nginx_proxy_manager_check > /dev/null
+    grep -q "^WARN	.*Proxy host part.lan.example has no access list" "$FINDINGS_FILE"
+    ! grep -q "root.lan.example has no access" "$FINDINGS_FILE" || false
+}
+
+@test "nginx_proxy_manager: a file that cannot be read is not an OK" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/plugins/nginx_proxy_manager.sh"
+    ss() { :; }
+    _npm_host 1 acl.lan.example $'listen 443 ssl;\n    include conf.d/include/force-ssl.conf;\n  deny all;'
+    _npm_host 2 open.lan.example ""
+    _priv() { [[ "$*" != cat*/2.conf ]] || return 1; "$@"; }
+    NPM_DATA_DIR="$T/npm" run_nginx_proxy_manager_check > /dev/null
+    grep -q "^WARN	.*Could not read all proxy host files" "$FINDINGS_FILE"
+    ! grep -q "Every non-public proxy host" "$FINDINGS_FILE" || false
+}
+
 @test "nginx_proxy_manager: admin port 81 on a LAN address is not flagged" {
     # shellcheck disable=SC1091
     source "$ANZEN_DIR/plugins/nginx_proxy_manager.sh"
