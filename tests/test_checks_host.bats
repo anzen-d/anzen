@@ -256,3 +256,27 @@ _conf() {
     OS_FAMILY=debian _run compiler
     _has 'Compiler/build tools found: .*gcc.*	# '
 }
+
+@test "drift: a key without a line end and an account without a shell are seen" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/checks/drift.sh"
+    mkdir -p "$T/home/.ssh"; printf 'ssh-ed25519 AAAA one\nssh-ed25519 BBBB two' > "$T/home/.ssh/authorized_keys"
+    printf 'eve:x:0:0::%s:' "$T/home" > "$T/etc/passwd"
+    _drift_collect > "$T/state" 2>/dev/null || true
+    [ "$(grep -c '^authkey	eve' "$T/state")" -eq 2 ]
+    grep -q '^uid0	eve' "$T/state"; grep -q '^user	eve' "$T/state"
+}
+
+@test "drift: no room for the state is an error, and the old state stays" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/checks/drift.sh"
+    _drift_collect() { :; }
+    mkdir "$T/state"; printf 'user	root	0\n' > "$T/state/drift.tsv"
+    # shellcheck disable=SC2034
+    DRIFT_STATE_DIR="$T/state"
+    run_drift_check > /dev/null 2>&1 || true
+    _has '^WARN	[^	]*	No new accounts, keys or files could be looked for'
+    [ "$(cat "$T/state/drift.tsv")" = "user	root	0" ]
+}
+
+# ── distribution, services ───────────────────────────────────────────────────
