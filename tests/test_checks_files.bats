@@ -25,11 +25,12 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
     chmod 4755 "$layer/su" "$k3s/tool" "$T/opt/tool"
     # shellcheck disable=SC1091
     source "$ANZEN_DIR/lib/checks/files.sh"
+    export ANZEN_MOUNTS=/dev/null
     # The walk itself is stubbed: the walk of / records its arguments and returns the three files
     # shellcheck disable=SC2329
     find() {
         [ "$1" = / ] || return 0   # the cron directory scans find nothing
-        printf '%s\n' "$@" > "$T/find.args"; printf '%s\n' "$layer/su" "$k3s/tool" "$T/opt/tool"
+        printf '%s\n' "$@" > "$T/find.args"; printf '%s\0' "$layer/su" "$k3s/tool" "$T/opt/tool"
     }
     run_files_check > /dev/null
     grep -q "^WARN	SUID / SGID Binaries	Unexpected SUID/SGID binary: $T/opt/tool	" "$FINDINGS_FILE"

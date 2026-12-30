@@ -1,0 +1,180 @@
+#!/usr/bin/env bats
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The Anzen contributors
+# tests/test_checks_host.bats — host checks on other distributions, without root,
+# with a missing tool, and on files that anzen did not expect. The real
+# run_<module>_check runs; commands and /etc are stand-ins
+
+setup() {
+    ANZEN_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+    T="$BATS_TEST_TMPDIR"
+    FINDINGS_FILE="$T/findings"; : > "$FINDINGS_FILE"
+    NO_COLOR=true QUIET=true
+    export ANZEN_DIR FINDINGS_FILE NO_COLOR QUIET
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/output.sh"
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/utils.sh"
+    ANZEN_ETC="$T/etc"
+    mkdir -p "$T/etc/pam.d" "$T/etc/security" "$T/etc/sudoers.d"
+    printf 'root:x:0:0::/root:/bin/bash\n' > "$T/etc/passwd"
+    printf 'root:*:19000::::::\n' > "$T/etc/shadow"
+}
+
+# _run MODULE — source it, then run it. Stubs that replace a helper of the
+# module go between the two, so a test can also do the steps itself
+_run() {
+    # shellcheck disable=SC1090
+    source "$ANZEN_DIR/lib/checks/$1.sh"
+    "run_$1_check" > /dev/null 2> "$T/stderr" || true
+}
+_has() { grep -qE "$1" "$FINDINGS_FILE" || { cat "$FINDINGS_FILE"; return 1; }; }
+_hasnt() { ! grep -E "$1" "$FINDINGS_FILE"; }
+
+# ── users ────────────────────────────────────────────────────────────────────
+
+# _sudo — alice has RULES, root has all rights
+_sudo() {
+    printf 'root:x:0:0::/root:/bin/bash\nalice:x:1000:1000::/home/alice:/bin/bash\n' > "$T/etc/passwd"
+    _priv() { "$@"; }
+    _invoking_user() { echo "${WHO:-root}"; }
+    # shellcheck disable=SC2329
+    sudo() {
+        if [ "${*: -1}" = alice ]; then printf '%s\n' "$RULES"
+        else printf 'User root may run the following commands on host:\n    (ALL : ALL) ALL\n'; fi
+    }
+}
+
+@test "users: from cron, a NOPASSWD rule of another user is found" {
+    [ "$EUID" -eq 0 ] || skip "needs root"
+    _sudo; RULES='    (ALL) NOPASSWD: ALL' _run users
+    _has '^FAIL	Users & Sudo	NOPASSWD: ALL'
+    _has 'visudo  # remove the NOPASSWD:ALL line for alice$'
+}
+
+@test "users: !authenticate is passwordless sudo" {
+    [ "$EUID" -eq 0 ] || skip "needs root"
+    _sudo; RULES=$'Matching Defaults entries for alice on host:\n    env_reset, !authenticate\n\nUser alice may run the following commands on host:\n    (ALL) ALL' _run users
+    _has '^FAIL	Users & Sudo	NOPASSWD: ALL'
+}
+
+@test "users: Defaults !syslog is not sudo logging" {
+    printf 'Defaults !syslog\n' > "$T/etc/sudoers"
+    _run users; _has 'WARN	Users & Sudo	Sudo logging not configured'
+    : > "$FINDINGS_FILE"; printf 'Defaults !syslog, logfile=/var/log/sudo.log\n' > "$T/etc/sudoers"
+    _run users; _has 'OK	Users & Sudo	Sudo logging is configured'
+}
+
+@test "users: a locked password is not an empty one, an empty root password is" {
+    _priv() { "$@"; }
+    printf 'root:x:0:0::/root:/bin/bash\ncloud:x:1000:1000::/home/cloud:/bin/bash\n' > "$T/etc/passwd"
+    printf 'root:*:19000::::::\ncloud:!:19000::::::\n' > "$T/etc/shadow"
+    _run users; _has 'OK	Users & Sudo	No human accounts with empty'
+    : > "$FINDINGS_FILE"; printf 'root::19000::::::\ncloud:!:19000::::::\n' > "$T/etc/shadow"
+    _run users; _has 'FAIL	Users & Sudo	Human accounts with no/locked password: root	'
+}
+
+@test "users: a shadow file that cannot be read is no FAIL and no OK" {
+    _priv() { case $1 in cat|test) return 1 ;; esac; "$@"; }
+    _run users
+    _has 'WARN	Users & Sudo	Could not look for empty passwords'
+    _hasnt 'no/locked|No human accounts with'
+}
+
+@test "users: numbers with a comment or a minus sign do not stop the audit" {
+    printf 'PASS_MAX_DAYS\t-1\n' > "$T/etc/login.defs"
+    printf 'minlen = 14 # policy\n' > "$T/etc/security/pwquality.conf"
+    printf 'deny = 5 # policy\n' > "$T/etc/security/faillock.conf"
+    printf 'auth required pam_faillock.so preauth\n' > "$T/etc/pam.d/common-auth"
+    _run users
+    _has 'WARN	Users & Sudo	PASS_MAX_DAYS=-1'
+    _has 'OK	Users & Sudo	Password minimum length: 14'
+    _has 'OK	PAM Account Lockout	pam_faillock configured \(deny after 5'
+}
+
+@test "users: minlen in pwquality.conf.d counts" {
+    printf '# minlen = 8\n' > "$T/etc/security/pwquality.conf"
+    mkdir "$T/etc/security/pwquality.conf.d"; echo 'minlen=14' > "$T/etc/security/pwquality.conf.d/50-len.conf"
+    _run users; _has 'OK	Users & Sudo	Password minimum length: 14'
+}
+
+@test "users: faillock.conf without the PAM module, or in a comment, locks nobody out" {
+    printf 'deny = 5\n' > "$T/etc/security/faillock.conf"
+    printf '# auth required pam_tally2.so deny=5\n' > "$T/etc/pam.d/login"
+    _run users; _has 'WARN	PAM Account Lockout	No PAM account lockout'
+}
+
+# ── logins ───────────────────────────────────────────────────────────────────
+
+@test "logins: without root nothing is called empty or clean" {
+    printf 'alice:x:1000:1000::/home/alice:/bin/bash\n' >> "$T/etc/passwd"
+    # shellcheck disable=SC2329
+    id() { echo 1000; }
+    _priv() { case $1 in id) id ;; journalctl) echo '-- No entries --' ;; *) return 1 ;; esac; }
+    _run logins
+    _has 'INFO	Cron Jobs	Root crontab not checked'
+    _has 'INFO	Recent Logins	Failed login attempts not counted'
+    _has 'INFO	Account Expiry	Accounts with password that never expires: not checked'
+    _hasnt '^OK	(Cron Jobs|Recent Logins|Account Expiry)'
+}
+
+@test "logins: password expiry is read without chage" {
+    printf 'alice:x:1000:1000::/home/alice:/bin/bash\nbob:x:1001:1001::/home/bob:/bin/sh\nsvc:x:1002:1002::/:/usr/sbin/nologin\n' >> "$T/etc/passwd"
+    printf 'alice:$6$x:19000:0:99999:7:::\nbob:$6$x:19000:0:90:7:::\nsvc:!:19000:0:99999:7:::\n' >> "$T/etc/shadow"
+    _priv() { case $1 in cat|id) "$@" ;; *) return 1 ;; esac; }
+    _run logins
+    _has 'WARN	Account Expiry	Accounts with password that never expires: alice	'
+}
+
+# ── files ────────────────────────────────────────────────────────────────────
+
+@test "files: a file name with a line break is one finding, with its own path" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/checks/files.sh"
+    mkdir -p "$T/x"$'\n'; local bad="$T/x"$'\n'"/tmp"; touch "$bad"; chmod 666 "$bad"
+    # shellcheck disable=SC2329
+    find() { [ "$1" != / ] || printf '%s\0' "$bad"; }
+    ANZEN_MOUNTS=/dev/null run_files_check > /dev/null || true
+    [ "$(grep -c 'World-writable file' "$FINDINGS_FILE")" -eq 1 ]
+    _hasnt 'chmod o-w /tmp'
+}
+
+@test "files: other file systems of the system tree are searched, data disks are named" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/checks/files.sh"
+    printf '/dev/a / ext4 rw 0 0\n/dev/b /home btrfs rw 0 0\n/dev/b /var btrfs rw 0 0\n/dev/c /mnt/my\\040disk xfs rw 0 0\nnas:/x /srv nfs4 rw 0 0\n/dev/d /var/lib/docker/v ext4 rw 0 0\n' > "$T/mounts"
+    # shellcheck disable=SC2329
+    stat() { case "$*" in "-c %d /") echo 1 ;; "-c %d /home") echo 2 ;; "-c %d /var") echo 3 ;; "-c %d "*) echo 9 ;; *) command stat "$@" ;; esac; }
+    # shellcheck disable=SC2329
+    [() { if [[ "$1" == -d && "$2" == "/mnt/my disk" ]]; then return 0; fi; builtin [ "$@"; }
+    # shellcheck disable=SC2329
+    find() { if [[ "$1" == / ]]; then echo "$1 $2 $3 $4" > "$T/roots"; fi; }
+    ANZEN_MOUNTS="$T/mounts" run_files_check > /dev/null || true
+    unset -f [ find stat
+    [ "$(cat "$T/roots")" = "/ /home /var -xdev" ]
+    _has 'INFO	World-Writable Files	Other file systems not searched.*: /mnt/my disk	'
+}
+
+@test "files: SUID on a shell in a system path or a copy of su in a home is found" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/checks/files.sh"
+    mkdir -p "$T/usr/bin" "$T/home/bob" "$T/chroot/bin"
+    local f all=("$T/usr/bin/find" "$T/usr/bin/newprog" "$T/home/bob/su" "$T/home/bob/cat" "$T/chroot/bin/su")
+    for f in "${all[@]}"; do touch "$f"; chmod 4755 "$f"; done
+    _SYSTEM_PATHS="^$T/usr/bin/"
+    # shellcheck disable=SC2329
+    find() { [ "$1" != / ] || printf '%s\0' "${all[@]}"; }
+    ANZEN_MOUNTS=/dev/null run_files_check > /dev/null || true
+    [ "$(grep -o 'SGID binary: [^	]*' "$FINDINGS_FILE" | sed "s|.*$T||" | tr '\n' ' ')" = "/usr/bin/find /home/bob/su /home/bob/cat " ]
+}
+
+@test "files: a system file that another user owns is a FAIL" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/checks/files.sh"
+    # shellcheck disable=SC2329
+    stat() { [[ "$*" == *"%U:%G /etc/passwd" ]] && { echo "644 bob:bob"; return; }; command stat "$@"; }
+    # shellcheck disable=SC2329
+    find() { :; }
+    ANZEN_MOUNTS=/dev/null run_files_check > /dev/null || true
+    _has 'FAIL	File Permissions	/etc/passwd — 644 bob:bob \(expected owner root\)	'
+}
