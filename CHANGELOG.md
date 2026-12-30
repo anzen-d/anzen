@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Service state on OpenRC, distributions known by their `ID_LIKE`, and the kernel
+  comparison on RHEL, SUSE, Arch and Alpine.
 - `--json-v2`: the optional `coverage` line says which modules ran, were not
   selected or failed, which lists were cut, and if the run had root rights.
 - `--json-v2` works with `--remote`: one checked v2 report per Linux, macOS or
@@ -41,6 +43,27 @@ All notable changes to this project are documented here. The format follows
   not count as a limit, and an API path without an answer is INFO.
 
 ### Fixed
+- SSH: when `sshd -T` does not work, `sshd_config` is read the way sshd reads it
+  (Include, Match, first value, current defaults).
+- Users: passwordless sudo rules of every user are found, also from cron. An empty
+  root password is found, and a locked password is not reported as empty.
+- Files: `/home`, `/var` and other system directories on their own file system are
+  searched too, a shell or interpreter with the SUID bit is always reported, and a
+  wrong owner of a system file is a FAIL. Other disks are named as not searched.
+- Packages: a missing package index or repository is no longer "up to date", held
+  back kernels count, and `Unattended-Upgrade "0"` is not active.
+- Kernel: ICMP redirects that are on for single interfaces, and AppArmor without an
+  enforced profile, are no longer OK. Modules blocked with `install` lines count.
+- Secrets in YAML files, values with the letter "s" near the start, and readable SSH
+  host keys were missed.
+- PostgreSQL: `trust` lines with a comment and in a second cluster are found. A Samba
+  path with "public" in its name is not a guest share.
+- CVE scan: no OK on Fedora, Arch, CentOS Stream and RHEL 10, for which trivy has no
+  data about system packages.
+- Crontabs, logins and expiry dates that cannot be read are not called clean, and a
+  full `/tmp` no longer wipes the drift baseline.
+- Fix commands: no SUID bit is removed from a packaged program, and packages that do
+  not exist are not named.
 - History: hosts with the same short name are compared only with their own runs,
   and `HISTORY_KEEP` counts per host. No migration is needed.
 - Findings that could not be written (full `/tmp`) stop the run without a score.
