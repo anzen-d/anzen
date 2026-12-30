@@ -230,3 +230,22 @@ _conf() {
 }
 
 # ── PATH, compilers, drift ───────────────────────────────────────────────────
+
+@test "path: an empty entry at the end and a relative entry are found" {
+    # shellcheck disable=SC2329
+    sudo() { return 1; }
+    _ANZEN_PATH="/usr/bin:tools/bin:" _run path_check
+    _has '^FAIL	[^	]*	Empty entry'
+    _has '^FAIL	[^	]*	Current directory is searched through a relative PATH entry: tools/bin'
+}
+
+@test "path: the remedy never takes the SUID bit from a program" {
+    [ "$EUID" -eq 0 ] || skip "needs root"
+    # shellcheck disable=SC2329
+    sudo() { return 1; }
+    mkdir "$T/bin"; ln -s bin "$T/link"; touch "$T/bin/at" "$T/bin/tool"; chown 1 "$T/bin/at" "$T/bin/tool"; chmod 6755 "$T/bin/at"
+    _ANZEN_PATH="$T/link" _run path_check
+    [ "$(grep -c 'Non-root owned binary' "$FINDINGS_FILE")" -eq 2 ]
+    _has 'link/at .*	# a SUID or SGID program'
+    _has 'link/tool .*	chown root:root '
+}

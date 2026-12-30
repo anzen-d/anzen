@@ -8,10 +8,10 @@ run_path_check_check() {
 
     # Check root's PATH for world-writable directories
     local root_path
-    root_path=$(sudo -n bash -c 'echo $PATH' 2>/dev/null || echo "$PATH")
+    root_path=$(sudo -n bash -c 'echo $PATH' 2>/dev/null || echo "${_ANZEN_PATH:-$PATH}")
     local ww_path=0
 
-    IFS=':' read -ra path_dirs <<< "$root_path"
+    IFS=':' read -ra path_dirs <<< "$root_path:"   # read drops one empty field at the end
     for dir in "${path_dirs[@]}"; do
         [ -z "$dir" ] && {
             fail "Empty entry (relative path) in PATH"
@@ -22,6 +22,12 @@ run_path_check_check() {
         [ "$dir" = "." ] && {
             fail "Current directory '.' in PATH"
             remedy "# Remove '.' from PATH in /root/.bashrc or /etc/profile"
+            ww_path=$((ww_path+1))
+            continue
+        }
+        [[ "$dir" == /* ]] || {
+            fail "Current directory is searched through a relative PATH entry: $dir"
+            remedy "# Remove $(_q "$dir") from PATH in /root/.bashrc or /etc/profile, or write the full path"
             ww_path=$((ww_path+1))
             continue
         }
@@ -86,14 +92,22 @@ run_path_check_check() {
     local writable_bins=0
     for dir in "${path_dirs[@]}"; do
         [ -d "$dir" ] || continue
+        # /bin -> usr/bin: once is enough when the target is in PATH too
+        [ -L "$dir" ] && [[ ":$root_path:" == *":$(readlink -f "$dir"):"* ]] && continue
         while IFS= read -r f; do
             FOWNER=$(stat -c "%U" "$f" 2>/dev/null)
             [ "$FOWNER" = "root" ] && continue
             warn "Non-root owned binary in PATH: $f (owner: $FOWNER)"
-            remedy "chown root:root $(_q "$f") && chmod 755 $(_q "$f")"
+            if [ -u "$f" ] || [ -g "$f" ]; then
+                # chmod 755 would take the SUID bit away, and root as owner makes it
+                # run as root: "at" belongs to daemon on Debian
+                remedy "# a SUID or SGID program that runs as $FOWNER: check that a package installed it (dpkg -S $(_q "$f") or rpm -Vf $(_q "$f")) and leave it as it is"
+            else
+                remedy "chown root:root $(_q "$f") && chmod 755 $(_q "$f")"
+            fi
             writable_bins=$((writable_bins+1))
             [ "$writable_bins" -ge 5 ] && break 2
-        done < <(find "$dir" -maxdepth 1 -type f 2>/dev/null)
+        done < <(find -H "$dir" -maxdepth 1 -type f 2>/dev/null)
     done
 
     [ "$writable_bins" -lt 5 ] || f_cut path.binaries.owner
