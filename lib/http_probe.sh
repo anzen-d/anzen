@@ -147,6 +147,7 @@ _classify_hit() {
 _is_risky_service() {
     local body
     case $1 in 9200|5984) ;; *) return 0 ;; esac
+    local -x no_proxy='*'   # the answer of a proxy is not that of the port
     body=$(curl -s --max-time 3 "http://127.0.0.1:$1/" 2>/dev/null)
     [ -z "$body" ] && body=$(curl -sk --max-time 3 "https://127.0.0.1:$1/" 2>/dev/null)
     [ -z "$body" ] && return 0
