@@ -780,4 +780,22 @@ Describe 'Windows variants' {
         Invoke-LapsCheck 6>$null
         $script:Findings[0].message | Should -Be 'Windows LAPS backs up the local admin password to Entra ID'
     }
+    It 'writes ISO dates and honours the accept file in every region' {
+        $text = [IO.File]::ReadAllText([IO.Path]::Combine($PSScriptRoot, '..', 'anzen.ps1'))
+        $start = $text.IndexOf('$Modules = [ordered]@{'); $end = $text.IndexOf("`n}", $start)
+        $text = $text.Substring(0, $start) + "function Test-Admin { `$true }`nfunction Bad { Section 'SMB'; Fail 'SMBv1 server enabled' }`n`$Modules = [ordered]@{ smb = 'Bad'" + $text.Substring($end)
+        $copy = Join-Path $TestDrive 'culture.ps1'; $out = Join-Path $TestDrive 'culture.json'; $accept = Join-Path $TestDrive 'culture.accept'
+        [IO.File]::WriteAllText($copy, $text, (New-Object Text.UTF8Encoding $true))
+        # Valid until tomorrow, and expired yesterday
+        foreach ($days in 1, -1) {
+            $until = (Get-Date).AddDays($days).ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)
+            [IO.File]::WriteAllText($accept, "$(Get-FindingId 'SMB' 'SMBv1 server enabled') $until test")
+            foreach ($c in 'fi-FI', 'th-TH', 'ar-SA') {
+                & (Get-Process -Id $PID).Path -NoProfile -Command "[Threading.Thread]::CurrentThread.CurrentCulture = '$c'; & '$copy' -Json -Quiet -Offline -AcceptFile '$accept' -Output '$out'" *> $null
+                $json = [IO.File]::ReadAllText($out)
+                $json | Should -Match "`"date`": `"$((Get-Date).ToUniversalTime().Year)-\d\d-\d\dT\d\d:\d\d:\d\dZ`"" -Because $c
+                $json | Should -Match "`"level`": `"$(if ($days -gt 0) { 'INFO' } else { 'FAIL' })`"" -Because "$c, accepted until $until"
+            }
+        }
+    }
 }

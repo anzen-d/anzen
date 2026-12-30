@@ -1795,6 +1795,10 @@ function Invoke-Fleet([string[]]$Hosts, [string[]]$Formats, [string[]]$Checks) {
 # Dot-sourcing (". .\anzen.ps1", as the Pester tests do) loads the functions only
 if ($MyInvocation.InvocationName -eq '.') { return }
 
+# Dates in reports and in the accept file are ISO 8601. Some regions write another
+# time separator (Finland) or another year (Thailand, Saudi Arabia)
+[Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture
+
 if ($List) { $Modules.Keys | ForEach-Object { $_ }; exit 0 }
 
 $selected = @($Check | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
