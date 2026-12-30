@@ -584,6 +584,8 @@ if $PARALLEL; then
         # shellcheck disable=SC2031
         [ -f "$PARALLEL_DIR/${mod}.findings.run" ] && cat "$PARALLEL_DIR/${mod}.findings.run" >> "${FINDINGS_FILE}.run"
     done
+    # Set in the subshell of the system module: the report headers need it
+    ANZEN_PUBLIC_IP=$(sed -n 's/^INFO\t[^\t]*\tPublic IP:  \([^\t]*\)\t.*/\1/p' "$FINDINGS_FILE" | head -1)
 else
     for mod in "${ALL_MODULES[@]}"; do
         _run_module "$mod"

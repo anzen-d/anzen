@@ -274,3 +274,17 @@ SH
     run "$ANZEN_DIR/anzen.sh" --config="$OUT_DIR/c.conf" --check=kernel
     [[ "$output" == *"[WARN] Module kernel not run, it is in EXCLUDE_CHECKS"* ]]
 }
+
+@test "--parallel: the public IP reaches the report header" {
+    mkdir "$OUT_DIR/bin"; printf '#!/bin/sh\necho 192.0.2.7\n' > "$OUT_DIR/bin/curl"; chmod +x "$OUT_DIR/bin/curl"
+    PATH="$OUT_DIR/bin:$PATH" run "$ANZEN_DIR/anzen.sh" --check=system --parallel --json --output="$OUT_DIR/r.json"
+    grep -q '^  "public_ip": "192.0.2.7",$' "$OUT_DIR/r.json"
+}
+
+@test "a notification that fails is a warning" {
+    source "$ANZEN_DIR/lib/notify.sh"
+    curl() { cat > /dev/null; [[ " $* " == *" -m "* ]] || echo "no time limit"; return 22; }
+    NOTIFY_CMD="" NOTIFY_NTFY_URL=https://ntfy.example.com/t run notify_run 1 80 "" h
+    [ "$status" -eq 0 ]
+    [ "$output" = "[WARN] Notification to NOTIFY_NTFY_URL failed" ]
+}

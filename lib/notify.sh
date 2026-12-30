@@ -40,11 +40,11 @@ _notify() {
             printf 'url = "%s"\n' "$(_curl_cfg_quote "$NOTIFY_NTFY_URL")"
             [ -n "${NOTIFY_NTFY_TOKEN:-}" ] && \
                 printf 'header = "Authorization: Bearer %s"\n' "$(_curl_cfg_quote "$NOTIFY_NTFY_TOKEN")"
-        } | curl -sfS -K - -X POST \
+        } | curl -sfS -m 30 -K - -X POST \
             -H "Title: ${title}" \
             -H "Priority: ${priority}" \
             --data-raw "$body" \
-            >/dev/null 2>&1 || true
+            >/dev/null 2>&1 || echo "[WARN] Notification to NOTIFY_NTFY_URL failed" >&2
     fi
 }
 
