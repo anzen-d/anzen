@@ -648,12 +648,17 @@ function Invoke-SmbCheck {
 function Invoke-RdpCheck {
     Section 'Remote Desktop'
     $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
-    if ((Get-RegValue $ts 'fDenyTSConnections') -ne 0) { RegEvidence $ts 'fDenyTSConnections'; Ok 'Remote Desktop disabled'; return }
+    # A value set by Group Policy wins over the local one
+    $gpo = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+    $key = if ($null -ne (Get-RegValue $gpo 'fDenyTSConnections')) { $gpo } else { $ts }
+    if ((Get-RegValue $key 'fDenyTSConnections') -ne 0) { RegEvidence $key 'fDenyTSConnections'; Ok 'Remote Desktop disabled'; return }
     Info 'Remote Desktop enabled'
     $rdp = "$ts\WinStations\RDP-Tcp"
-    RegEvidence $rdp 'UserAuthentication'
-    if ((Get-RegValue $rdp 'UserAuthentication') -ne 1) {
-        Fail 'Remote Desktop without Network Level Authentication' "Set-ItemProperty '$rdp' UserAuthentication 1"
+    $key = if ($null -ne (Get-RegValue $gpo 'UserAuthentication')) { $gpo } else { $rdp }
+    RegEvidence $key 'UserAuthentication'
+    if ((Get-RegValue $key 'UserAuthentication') -ne 1) {
+        Fail 'Remote Desktop without Network Level Authentication' $(if ($key -eq $gpo) { '# GPO: Require user authentication for remote connections by using Network Level Authentication = Enabled' }
+            else { "Set-ItemProperty '$rdp' UserAuthentication 1" })
     } else { Ok 'Remote Desktop requires Network Level Authentication' }
     $port = Get-RegValue $rdp 'PortNumber'
     if ($port) { Info "Remote Desktop port $port" }

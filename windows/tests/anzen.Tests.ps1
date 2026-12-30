@@ -761,4 +761,17 @@ Describe 'Windows variants' {
         @($script:Findings | Where-Object level -eq 'WARN').Count | Should -Be 0
         ($script:Findings | Where-Object message -like 'No inbound rule*').status | Should -Be 'pass'
     }
+    It 'follows the Remote Desktop settings of Group Policy' {
+        Mock Get-RegValue {
+            $policy = $Path -like '*\Policies\*'
+            switch ($Name) { 'fDenyTSConnections' { if ($policy) { 0 } else { 1 } } 'UserAuthentication' { if ($policy) { 0 } else { 1 } } default { $null } }
+        }
+        Invoke-RdpCheck 6>$null
+        ($script:Findings | Where-Object level -eq 'FAIL').message | Should -Be 'Remote Desktop without Network Level Authentication'
+        ($script:Findings | Where-Object level -eq 'FAIL').remedy | Should -Match '^# GPO'
+        Reset-Findings
+        Mock Get-RegValue { if ($Path -notlike '*\Policies\*') { switch ($Name) { 'fDenyTSConnections' { 0 } 'UserAuthentication' { 1 } default { $null } } } }
+        Invoke-RdpCheck 6>$null
+        ($script:Findings | Where-Object level -eq 'OK').message | Should -Be 'Remote Desktop requires Network Level Authentication'
+    }
 }
