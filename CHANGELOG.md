@@ -41,6 +41,45 @@ All notable changes to this project are documented here. The format follows
   not count as a limit, and an API path without an answer is INFO.
 
 ### Fixed
+- History: hosts with the same short name are compared only with their own runs,
+  and `HISTORY_KEEP` counts per host. No migration is needed.
+- Findings that could not be written (full `/tmp`) stop the run without a score.
+  Before, they were missing from the report and the score was too good.
+- A report, baseline or fix script that cannot be written is an error, no longer
+  listed as written. `remediate.sh` stops when it cannot copy a file aside.
+- `--baseline --diff` compares before it saves, and `--check` with `--diff` no
+  longer lists findings of modules that did not run as fixed.
+- `--schedule web1` removed the entry of `web1,web2`, and `--offline` was lost.
+- Fleet: a Linux host stops its audit at `FLEET_HOST_TIMEOUT`. On macOS and
+  Windows it may still run.
+- SARIF with control characters was not valid JSON. A push report dated in the
+  future is refused. A failed ntfy message is shown.
+- Web checks: a small `.env` beside a page that answers for every path, PKCS#8
+  private keys, `max-age=0` and report-only policies were read as OK. A site
+  behind one login no longer gives a finding per path.
+- External checks: unanswered paths, TRACE, zone transfers, Redis and Memcached
+  ports and TLS with `--resolve-to` could be read as OK. False warnings for
+  redirects, SPF and DMARC of a parent domain are gone. IPv6 targets resolve.
+- TLS: a silent port no longer holds the audit for ever, TLS 1.0 is found with
+  OpenSSL 3, and old certificates in the certbot archive are not counted.
+- Network: rules that accept everything are no firewall. `tcp_syncookies=2` is
+  not a FAIL. Redirects and `rp_filter` are read for each interface, and `[::]`
+  listeners are found.
+- Containers: `daemon.json` is read by key, user `0:0` is root, a mount of the
+  host root, `/boot`, `/dev`, `/lib`, `/usr` or `/run` is a FAIL, a failed
+  `inspect` is no longer OK, and LXD settings from a profile count.
+- Trust stores: the advice was run as a command by `remediate.sh`.
+- Plugins: a backup folder that is a link is followed, `deny all` in one location
+  no longer protects a whole proxy host, and an endpoint without an answer has the
+  status `error` in the v2 report.
+- macOS: System Integrity Protection with a custom configuration, a disk that
+  FileVault still encrypts, and SSH passwords through keyboard-interactive were
+  read as OK. sshd settings in `Match` blocks and included files, and update
+  settings of a management profile are read. The Gatekeeper fix works on macOS 15.
+- Windows: a firewall or Remote Desktop setting of Group Policy counts. The fixes
+  no longer empty an existing registry key or disable the only administrator, and
+  the BitLocker fix makes a recovery password first. Windows in other languages,
+  Windows LAPS from Intune and Defender in passive mode are read correctly.
 - Text found early in a large answer was lost (`echo "$x" | grep -q` with
   `pipefail`). A web page of about 60 KB or more could hide a stack trace, which
   then showed as OK, and the name of the app behind a port. A port that was
@@ -93,6 +132,10 @@ All notable changes to this project are documented here. The format follows
   a test (SC2314); they now end in `|| false` or count matches.
 
 ### Security
+- `--remote-pentest` sent `anzen.conf`, with its tokens, and `reports/` to the
+  other host. They now stay, and the reports made there are fetched.
+- Text from an audited host can no longer stop the dashboard script or send
+  terminal control codes. Temporary files are in a private directory.
 - `pentest_external`: reports and the terminal no longer show the passwords and
   tokens found on the target, only their type, nor a login in `--target`. The
   finding IDs stay the same, except for a login in a target without `http://`,
@@ -101,6 +144,14 @@ All notable changes to this project are documented here. The format follows
   shared group can write to them, or when another user could replace them
   through their directory. Before, only world-writable files were refused.
   The owner's private group, root's group and sticky directories are fine.
+
+### Changed
+- `--diff` exits 2 on a regression, also when other FAIL findings exist. It
+  always exited 1 there.
+- A report or baseline that cannot be written exits 1.
+- `--config=FILE` replaces `anzen.conf` beside `anzen.sh`. Move settings that are
+  only there, such as `PLUGINS`, to FILE.
+- `--schedule` refuses a time that is not valid, instead of using 06:00.
 
 ## [0.34.0] - 2026-12-14
 
