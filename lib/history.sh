@@ -94,8 +94,11 @@ _dashboard_run_obj() {
     # The lines are pasted into the page's script as they are, so every
     # line must have exactly the shape anzen writes. Fleet reports come
     # from the remote host: a compromised one must not inject script
-    # S: a JSON string. Via ENVIRON: awk -v would eat the backslashes
-    S='"([^"\\]|\\.)*"' awk -v full="$2" '
+    # S: a string that is right in JSON and in JavaScript (a bad \u or a CR would
+    # stop the whole script). Via ENVIRON: awk -v would eat the backslashes.
+    # LC_ALL=C: a file name with invalid UTF-8 must not cost the whole report
+    local x='[0-9a-fA-F]'
+    LC_ALL=C S='"([^"\\'$'\r'']|\\(["\\/bfnrt]|u'"$x$x$x$x"'))*"' awk -v full="$2" '
         BEGIN { S = ENVIRON["S"] }
         function chk(re) { if ($0 !~ re) bad = 1 }
         /^  "hostname": /  { chk("^  \"hostname\": " S ",?$"); sub(/,$/, ""); host = $0 }
@@ -159,8 +162,9 @@ _dashboard_runs() {
 generate_dashboard() {
     local dir=$1 out=$2
     local runs; runs=$(_dashboard_runs "$dir")
-    # Neutralise "</script>" inside messages so the data cannot end the block
-    runs=${runs//<\//<\\/}
+    # "<" stands only inside strings here. "</script>" would end the block, and
+    # "<!--<script" would keep the real end from being seen
+    runs=${runs//</\\u003c}
     # HOST_TAGS="web-01=prod,web media-01=lab": names and tags are checked,
     # so the JS object below cannot carry markup or script
     local tags="{" entry h t entries=()
@@ -276,7 +280,9 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;
 const days = d => (Date.now() - new Date(d)) / 864e5;
 const fmt = d => new Date(d).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
 
-const byHost = {};
+// No prototype: a host may call itself "constructor" or "__proto__"
+Object.setPrototypeOf(TAGS, null);
+const byHost = Object.create(null);
 for (const r of RUNS) (byHost[r.hostname] ||= []).push(r);
 for (const h in byHost) byHost[h].sort((a, b) => a.date.localeCompare(b.date));
 const hosts = Object.keys(byHost).sort();
@@ -356,7 +362,7 @@ function renderAttention() {
 
 // Per host and finding: start of the current unbroken streak ("since") and
 // how often it came back after going away ("flapping"), from every run's IDs
-const seenOf = {};
+const seenOf = Object.create(null);
 for (const h of hosts) seenOf[h] = byHost[h].map(r => new Set(r.ids || []));
 function histOf(h, id) {
   const runs = byHost[h], seen = seenOf[h];

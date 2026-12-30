@@ -180,3 +180,20 @@ _run_of() {
     _run_of web 2026-01-01T00:00:00Z; _run_of web 2026-01-02T00:00:00Z
     [ "$(ls "$HIST"/web/*.json | wc -l)" -eq 1 ]
 }
+
+@test "a hostile fleet report cannot blank the dashboard, bytes that are no UTF-8 are fine" {
+    _run_of constructor 2026-01-01T00:00:00Z
+    _run_of __proto__ 2026-01-01T00:00:00Z
+    _run_of badescape 2026-01-01T00:00:00Z
+    sed -i 's/problem on/\\u12 \\x/' "$HIST"/badescape/*.json
+    _run_of cr 2026-01-01T00:00:00Z
+    sed -i "s/problem on/a$(printf '\r')b/" "$HIST"/cr/*.json
+    : > "$FINDINGS_FILE"; section "Files"; fail "bad name $(printf '\377') <!--<script>"
+    history_save "$HIST" >/dev/null; rm -f "$HIST/r.json"
+    generate_dashboard "$HIST" "$HIST/index.html" 2> "$HIST/err"
+    grep -q 'skipping .*/badescape/' "$HIST/err"; grep -q 'skipping .*/cr/' "$HIST/err"
+    [ "$(wc -l < "$HIST/err")" -eq 2 ]
+    grep -a -q 'bad name' "$HIST/index.html"
+    ! grep -a -q '<!--' "$HIST/index.html" || false
+    grep -q 'byHost = Object.create(null)' "$HIST/index.html"
+}
