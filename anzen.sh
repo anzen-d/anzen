@@ -196,6 +196,29 @@ ALL_MODULES=(system inventory users ssh network network2 packages files secrets
 # ── Shared utilities (defines _safe_source_config) ───────────────────────────
 source "$ANZEN_DIR/lib/utils.sh"
 
+# ── Report paths ──────────────────────────────────────────────────────────────
+# Count enabled formats so --output= can be split across several of them
+_n_formats=0
+for _f in $GENERATE_HTML $GENERATE_TXT $GENERATE_JSON $GENERATE_JSON_V2 $GENERATE_SARIF $GENERATE_CSV; do
+    $_f && _n_formats=$((_n_formats + 1))
+done
+
+# _report_path EXT — OUTPUT_FILE as-is for a single format, OUTPUT_FILE with
+# its extension swapped for EXT when several are enabled, else the default
+_report_path() {
+    local ext=$1
+    if [ -z "$OUTPUT_FILE" ]; then
+        echo "$REPORT_DIR/anzen_${TIMESTAMP}.$ext"
+    elif [ "$_n_formats" -le 1 ]; then
+        echo "$OUTPUT_FILE"
+    else
+        local base=$OUTPUT_FILE
+        [[ "$(basename "$base")" == *.* ]] && base="${base%.*}"
+        [[ "$base" == *.sarif ]] && base="${base%.sarif}"
+        echo "$base.$ext"
+    fi
+}
+
 # ── Remote pentest mode ───────────────────────────────────────────────────────
 # Runs only pentest_external from a remote SSH host — true internet perspective.
 if [ -n "$PENTEST_REMOTE_HOST" ]; then
@@ -208,17 +231,36 @@ if [ -n "$PENTEST_REMOTE_HOST" ]; then
     if [[ ! "$RPEN_TMPDIR" =~ ^/tmp/anzen\.[a-zA-Z0-9]+$ ]]; then
         echo "ERROR: could not create temp dir on $PENTEST_REMOTE_HOST" >&2; exit 1
     fi
-    tar -czf - -C "$ANZEN_DIR" . | ssh "$PENTEST_REMOTE_HOST" "tar -xzf - -C $RPEN_TMPDIR"
+    # anzen.conf holds tokens and reports/ the findings of this host: they stay here
+    tar -czf - -C "$ANZEN_DIR" --exclude=./reports --exclude=./anzen.conf --exclude=./.git . \
+        | ssh "$PENTEST_REMOTE_HOST" "umask 077 && tar -xzof - -C $RPEN_TMPDIR" || {
+        echo "ERROR: could not copy anzen to $PENTEST_REMOTE_HOST" >&2
+        ssh "$PENTEST_REMOTE_HOST" "rm -rf $RPEN_TMPDIR"; exit 1; }
     # Build args: only pentest_external + target, strip remote-pentest flag
     RPEN_ARGS=("--check=pentest_external" "--target=${PENTEST_TARGET}")
-    [ -n "$OUTPUT_FILE" ] && RPEN_ARGS+=("--output=$OUTPUT_FILE")
-    $GENERATE_HTML  && RPEN_ARGS+=("--html")
-    $GENERATE_JSON  && RPEN_ARGS+=("--json")
-    $GENERATE_TXT   && RPEN_ARGS+=("--txt")
+    RPEN_FORMATS=()
+    $GENERATE_HTML  && RPEN_FORMATS+=(html)
+    $GENERATE_JSON  && RPEN_FORMATS+=(json)
+    $GENERATE_TXT   && RPEN_FORMATS+=(txt)
+    # Written over there, fetched below: the remote directory is removed. With a
+    # second format the remote side always names the files out.<format>
+    for _f in "${RPEN_FORMATS[@]}"; do RPEN_ARGS+=("--$_f"); done
+    [ "${#RPEN_FORMATS[@]}" -eq 1 ] && RPEN_ARGS+=(--csv)
+    [ "${#RPEN_FORMATS[@]}" -gt 0 ] && RPEN_ARGS+=("--output=$RPEN_TMPDIR/out.x")
     $QUIET          && RPEN_ARGS+=("--quiet")
     echo "Running pentest from $PENTEST_REMOTE_HOST → ${PENTEST_TARGET##*@} ..."
     ssh "$PENTEST_REMOTE_HOST" "bash $RPEN_TMPDIR/anzen.sh $(printf '%q ' "${RPEN_ARGS[@]}")"
     RPEN_RC=$?
+    mkdir -p "$REPORT_DIR" 2>/dev/null
+    _n_formats=${#RPEN_FORMATS[@]}
+    for _f in "${RPEN_FORMATS[@]}"; do
+        _dest=$(_report_path "$_f")
+        if ssh "$PENTEST_REMOTE_HOST" "cat $RPEN_TMPDIR/out.$_f" > "$_dest" && [ -s "$_dest" ]; then
+            echo "Report: $_dest"
+        else
+            echo "ERROR: no $_f report from $PENTEST_REMOTE_HOST in $_dest" >&2; RPEN_RC=1
+        fi
+    done
     ssh "$PENTEST_REMOTE_HOST" "rm -rf $RPEN_TMPDIR"
     exit "$RPEN_RC"
 fi
@@ -474,6 +516,9 @@ for _c in "${CHECKS[@]}"; do
     echo "Unknown module: $_c  (valid: ${ALL_MODULES[*]})" >&2
     exit 1
 done
+for _c in "${CHECKS[@]}"; do
+    [[ " ${EXCLUDE_CHECKS:-} " == *" $_c "* ]] && echo "[WARN] Module $_c not run, it is in EXCLUDE_CHECKS" >&2
+done
 unset _c
 
 # ── Banner ────────────────────────────────────────────────────────────────────
@@ -604,28 +649,6 @@ if ! $PARTIAL_RUN && [ "$OFFLINE" != true ] && agent_enrolled; then
 fi
 
 mkdir -p "$REPORT_DIR" 2>/dev/null
-
-# Count enabled formats so --output= can be split across several of them
-_n_formats=0
-for _f in $GENERATE_HTML $GENERATE_TXT $GENERATE_JSON $GENERATE_JSON_V2 $GENERATE_SARIF $GENERATE_CSV; do
-    $_f && _n_formats=$((_n_formats + 1))
-done
-
-# _report_path EXT — OUTPUT_FILE as-is for a single format, OUTPUT_FILE with
-# its extension swapped for EXT when several are enabled, else the default
-_report_path() {
-    local ext=$1
-    if [ -z "$OUTPUT_FILE" ]; then
-        echo "$REPORT_DIR/anzen_${TIMESTAMP}.$ext"
-    elif [ "$_n_formats" -le 1 ]; then
-        echo "$OUTPUT_FILE"
-    else
-        local base=$OUTPUT_FILE
-        [[ "$(basename "$base")" == *.* ]] && base="${base%.*}"
-        [[ "$base" == *.sarif ]] && base="${base%.sarif}"
-        echo "$base.$ext"
-    fi
-}
 
 # _report LABEL FILE COMMAND [ARG...] — write one report, say where it is or that it failed
 REPORT_LOST=false

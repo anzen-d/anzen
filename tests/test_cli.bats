@@ -247,3 +247,30 @@ SH
     run "$ANZEN_DIR/anzen.sh" --schedule=daily
     [ "$status" -eq 1 ] && [[ "$output" == *"nothing is scheduled"* ]]
 }
+
+@test "--remote-pentest: reports come back, anzen.conf and old reports stay here" {
+    cp -r "$ANZEN_DIR" "$OUT_DIR/anzen"; rm -rf "$OUT_DIR/anzen/reports"
+    mkdir "$OUT_DIR/bin" "$OUT_DIR/anzen/reports"
+    echo secret > "$OUT_DIR/anzen/reports/old.txt"
+    echo 'HEARTBEAT_URL=http://127.0.0.1:1/secret' > "$OUT_DIR/anzen/anzen.conf"; chmod 600 "$OUT_DIR/anzen/anzen.conf"
+    cat > "$OUT_DIR/bin/ssh" <<SH
+#!/bin/bash
+shift
+case "\$*" in "bash "*) d=\${*#bash }; ls -a "\${d%%/anzen.sh*}" "\${d%%/anzen.sh*}/reports" > "$OUT_DIR/sent" 2>&1 ;; esac
+exec bash -c "\$*"
+SH
+    chmod +x "$OUT_DIR/bin/ssh"; PATH="$OUT_DIR/bin:$PATH"
+    # Nothing listens there: the run is short
+    run "$OUT_DIR/anzen/anzen.sh" --remote-pentest=vps --target=http://127.0.0.1:1 --json --output="$OUT_DIR/p.json" --quiet
+    grep -q '"findings"' "$OUT_DIR/p.json" || { echo "$output"; false; }
+    grep -qx anzen.sh "$OUT_DIR/sent"
+    ! grep -qx 'anzen.conf\|old.txt' "$OUT_DIR/sent" || false
+    run "$OUT_DIR/anzen/anzen.sh" --remote-pentest=vps --target=http://127.0.0.1:1 --html --txt --quiet
+    ls "$OUT_DIR"/anzen/reports/anzen_*.html "$OUT_DIR"/anzen/reports/anzen_*.txt
+}
+
+@test "--check of a module in EXCLUDE_CHECKS says that it did not run" {
+    printf 'EXCLUDE_CHECKS="ssh kernel"\n' > "$OUT_DIR/c.conf"; chmod 600 "$OUT_DIR/c.conf"
+    run "$ANZEN_DIR/anzen.sh" --config="$OUT_DIR/c.conf" --check=kernel
+    [[ "$output" == *"[WARN] Module kernel not run, it is in EXCLUDE_CHECKS"* ]]
+}
