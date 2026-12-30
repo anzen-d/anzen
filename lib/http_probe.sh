@@ -22,10 +22,12 @@ _http_body_size() {
         --max-time 6 --connect-timeout 4 ${_CURL_RESOLVE_FLAGS} "$url" 2>/dev/null
 }
 
+# The first 20 MB, without the zero bytes a shell variable cannot hold: a large
+# backup.zip, or a server that never stops sending, must not fill the memory
 _http_body() {
     local url=$1
     # shellcheck disable=SC2086
-    curl -sk --max-time 6 --connect-timeout 4 ${_CURL_RESOLVE_FLAGS} "$url" 2>/dev/null
+    curl -sk --max-time 6 --connect-timeout 4 ${_CURL_RESOLVE_FLAGS} "$url" 2>/dev/null | head -c 20000000 | tr -d '\0'
 }
 
 # Establish a catch-all baseline for the web app.
