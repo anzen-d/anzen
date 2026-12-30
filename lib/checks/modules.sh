@@ -41,7 +41,7 @@ _modules_ondemand_check() {
 _modprobe_blocked() {
     local m=${1//[_-]/[_-]}
     # shellcheck disable=SC2086
-    grep -rqsE "^[[:space:]]*(blacklist[[:space:]]+$m[[:space:]]*(#|\$)|install[[:space:]]+$m[[:space:]]+(/usr)?/bin/(true|false))" \
+    grep -rqsE "^[[:space:]]*(blacklist[[:space:]]+${m}[[:space:]]*(#|\$)|install[[:space:]]+${m}[[:space:]]+(/usr)?/bin/(true|false))" \
         ${ANZEN_MODPROBE_DIRS:-/etc/modprobe.d /run/modprobe.d /usr/lib/modprobe.d /lib/modprobe.d}
 }
 
