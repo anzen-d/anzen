@@ -161,10 +161,14 @@ run_compromise_check() {
     if [ -z "${ANZEN_PROC:-}" ]; then
         conns=$(ss -Htnp state established 2>/dev/null) || conns_ok=false
         # "state established" output: Recv-Q Send-Q Local Peer Process
-        local line peer rport
+        local line peer rport own listening
+        # 45560 and 45700 are also ports a client gets by chance: a connection to
+        # a port that listens here came in
+        listening=" $(ss -Htln 2>/dev/null | awk '{ sub(/.*:/, "", $4); print $4 }' | tr '\n' ' ') "
         while IFS= read -r line; do
-            peer=$(awk '{ print $4 }' <<< "$line"); rport=${peer##*:}
+            read -r _ _ own peer _ <<< "$line"; rport=${peer##*:}
             [[ "$_IOC_POOL_PORTS" == *" $rport "* ]] || continue
+            [[ "$listening" != *" ${own##*:} "* ]] || continue
             # A local service on one of these ports is not a pool
             case $peer in 127.*|"[::1]"*|"[::ffff:127."*) continue ;; esac
             f_resource address "$peer"
@@ -183,8 +187,9 @@ run_compromise_check() {
 
     # 4. Kernel modules loaded without a module file (a rootkit loads its
     # module and deletes the file). Not inside containers: they see the host's
-    # modules but not its /lib/modules
+    # modules but not its /lib/modules (LXC has no marker file)
     if command -v modinfo &>/dev/null && [ -r "$proc/modules" ] \
+       && ! systemd-detect-virt -cq 2>/dev/null \
        && [ ! -f /.dockerenv ] && [ ! -f /run/.containerenv ]; then
         local m missing=()
         while read -r m _; do
