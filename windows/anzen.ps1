@@ -481,10 +481,10 @@ function Invoke-AccountsCheck {
     if ($guest -and $guest.Enabled) { Fail 'Guest account enabled' "Disable-LocalUser -SID $($guest.SID)" }
     else                            { Ok 'Guest account disabled' -Status $(if ($users.Count) { '' } else { 'error' }) }
     $admin = $users | Where-Object { $_.SID.Value -like '*-500' }
-    if ($admin -and $admin.Enabled) { Resource 'user' $admin.Name; Warn "Built-in Administrator account '$($admin.Name)' enabled" "Disable-LocalUser -SID $($admin.SID)" }
+    if ($admin -and $admin.Enabled) { Resource 'user' $admin.Name; Warn "Built-in Administrator account '$($admin.Name)' enabled" "Disable-LocalUser -SID $($admin.SID)  # only when you can log in with another administrator account: on a server this is often the only one" }
 
     foreach ($u in $users | Where-Object { $_.Enabled }) {
-        if (-not $u.PasswordRequired) { Resource 'user' $u.Name; Fail "Account $($u.Name) does not require a password" "net user `"$($u.Name)`" /passwordreq:yes" }
+        if (-not $u.PasswordRequired) { Resource 'user' $u.Name; Fail "Account $($u.Name) does not require a password" "net user $(ConvertTo-PsLiteral $u.Name) /passwordreq:yes" }
     }
     try {
         $members = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop)

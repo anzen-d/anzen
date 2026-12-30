@@ -809,4 +809,14 @@ Describe 'Windows variants' {
         Invoke-BitLockerCheck 6>$null
         $script:Findings[0].remedy | Should -Match '^Add-BitLockerKeyProtector .*-RecoveryPasswordProtector; Enable-BitLocker .*  # save the recovery password'
     }
+    It 'quotes account names and warns before the only administrator is disabled' {
+        Mock Get-RegValue { $null }
+        Mock Get-LocalGroupMember { [pscustomobject]@{ Name = 'Administrator' } }
+        Mock Get-LocalUser { @(
+            [pscustomobject]@{ Name = 'Administrator'; Enabled = $true; PasswordRequired = $true; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-500' } },
+            [pscustomobject]@{ Name = 'x$(calc)'; Enabled = $true; PasswordRequired = $false; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1001' } }) }
+        Invoke-AccountsCheck 6>$null
+        ($script:Findings | Where-Object message -like 'Built-in Administrator*').remedy | Should -Match '^Disable-LocalUser -SID .*S-1-5-21-1-2-3-500.*  # only when'
+        ($script:Findings | Where-Object message -like 'Account x*').remedy | Should -Be "net user 'x`$(calc)' /passwordreq:yes"
+    }
 }
