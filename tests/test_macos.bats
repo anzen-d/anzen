@@ -536,3 +536,18 @@ S
     [[ "$output" == *"[FAIL] CriticalUpdateInstall disabled"* ]]
     [[ "$output" == *"[ OK ] ConfigDataInstall enabled"* ]]
 }
+
+@test "macos: a launch daemon behind a link is judged by the program, not by the link" {
+    local t="$BATS_TEST_TMPDIR" d="$BATS_TEST_TMPDIR/LaunchDaemons"
+    mkdir -p "$d" "$t/bin"
+    printf '#!/bin/sh\n' > "$t/bin/closed"; printf '#!/bin/sh\n' > "$t/bin/open"
+    chmod 755 "$t/bin/closed"; chmod 777 "$t/bin/open"
+    # New links have mode 755 on macOS and 777 on Linux
+    (umask 022; ln -s closed "$t/bin/link-closed"; ln -s open "$t/bin/link-open")
+    echo "Program=$t/bin/link-closed" > "$d/com.example.closed.plist"
+    echo "Program=$t/bin/link-open" > "$d/com.example.open.plist"
+    chmod 644 "$d"/*.plist
+    ANZEN_LAUNCHD_DIRS="$d" ANZEN_ROOT_UID="$(id -u)" mac --check=launchd
+    [[ "$output" == *"[FAIL] Launch daemon com.example.open runs a program non-root users can change: $t/bin/link-open"* ]]
+    [[ "$output" != *"com.example.closed"* ]]
+}

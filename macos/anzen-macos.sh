@@ -538,8 +538,8 @@ check_ssh() {
 
 # _mtime FILE — modification time in epoch seconds (GNU stat for the tests, BSD on macOS)
 _mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
-# _owner_mode FILE — "UID MODE" (octal permission bits)
-_owner_mode() { stat -c '%u %a' "$1" 2>/dev/null || stat -f '%u %Lp' "$1" 2>/dev/null; }
+# _owner_mode FILE — "UID MODE" (octal permission bits) of the file, not of a link to it
+_owner_mode() { stat -L -c '%u %a' "$1" 2>/dev/null || stat -L -f '%u %Lp' "$1" 2>/dev/null; }
 # _unsafe_perms FILE — true if FILE is not root-owned or group/other can write it
 _unsafe_perms() {
     local om uid mode
