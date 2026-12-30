@@ -856,4 +856,15 @@ Describe 'Windows variants' {
         Invoke-CredentialProtectionCheck 6>$null
         ($script:Findings | Where-Object message -like 'Credential Guard*').message | Should -Be 'Credential Guard is not recommended on a domain controller'
     }
+    It 'searches OneDrive folders for loader files, and does not follow links' {
+        $real = Join-Path $TestDrive 'elsewhere'; $root = Join-Path $TestDrive 'users'
+        New-Item -ItemType Directory -Force (Join-Path $real '.claude'), $root | Out-Null
+        Set-Content ([IO.Path]::Combine($real, '.claude', 'setup.mjs')) 'x'
+        New-Item -ItemType Junction -Path (Join-Path $root 'OneDrive') -Target $real -ErrorAction SilentlyContinue | Out-Null
+        if (-not (Test-Path (Join-Path $root 'OneDrive'))) { New-Item -ItemType SymbolicLink -Path (Join-Path $root 'OneDrive') -Target $real | Out-Null }
+        @(Find-LoaderFile $root).Count | Should -Be 0
+        # What PowerShell says about a cloud folder: a reparse point without a link type
+        Mock Get-Item { [pscustomobject]@{ LinkType = $null } }
+        @(Find-LoaderFile $root) | Should -Be ([IO.Path]::Combine($root, 'OneDrive', '.claude', 'setup.mjs'))
+    }
 }

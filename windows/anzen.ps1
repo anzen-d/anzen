@@ -883,7 +883,8 @@ function Find-LoaderFile([string]$Root, [int]$Depth = 7) {
         $n = [IO.Path]::GetFileName($d)
         if ($n -in 'node_modules', '.git', 'AppData') { continue }
         try {
-            if ((([IO.File]::GetAttributes($d)) -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            # Links are not followed. A OneDrive folder is a reparse point too, but no link
+            if (([IO.File]::GetAttributes($d) -band [IO.FileAttributes]::ReparsePoint) -and (Get-Item -LiteralPath $d -Force -ErrorAction Stop).LinkType) { continue }
             if ($n -in '.claude', '.vscode') {
                 $f = [IO.Path]::Combine($d, 'setup.mjs')
                 if ([IO.File]::Exists($f)) { $f }
