@@ -43,6 +43,10 @@ All notable changes to this project are documented here. The format follows
   not count as a limit, and an API path without an answer is INFO.
 
 ### Fixed
+- Secrets in files with settings are searched in all files (up to 5000), not in
+  the first 50, which `/etc` alone used up. No `OK` when only a part was read.
+- An unknown SUID or SGID program in `/usr/local/bin` is a finding.
+- Alpine with BusyBox `find`: private keys that others can read were missed, with an `OK`.
 - SSH: when `sshd -T` does not work, `sshd_config` is read the way sshd reads it
   (Include, Match, first value, current defaults).
 - Users: passwordless sudo rules of every user are found, also from cron. An empty
