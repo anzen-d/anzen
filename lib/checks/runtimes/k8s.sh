@@ -147,7 +147,8 @@ _k8s_checks() {
     if _k8s_get "privileged pods" k8s.pods.privileged pods --all-namespaces \
         -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\t"}{range .spec.containers[*]}{.securityContext.privileged}{" "}{end}{range .spec.initContainers[*]}{.securityContext.privileged}{" "}{end}{range .spec.ephemeralContainers[*]}{.securityContext.privileged}{" "}{end}{"\n"}{end}'
     then
-        priv_pods=$(grep -v "^kube-system/" <<< "$_K8S_OUT" | grep "true" || true)
+        # After the tab: a pod or namespace can be named "truenas"
+        priv_pods=$(grep -v "^kube-system/" <<< "$_K8S_OUT" | grep $'\t.*true' || true)
         if [ -n "$priv_pods" ]; then
             while IFS=$'\t' read -r pod _; do
                 [ -z "$pod" ] && continue

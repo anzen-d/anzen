@@ -130,6 +130,13 @@ _has() { grep -qF -- "$1" "$FINDINGS_FILE"; }
     run_docker_security_check >/dev/null || true
     run grep -F "[k8s]" "$FINDINGS_FILE"
     [ "$status" -eq 1 ]
+    _has "Kubernetes is configured for kubectl, but the cluster gave no answer"
+}
+
+@test "k8s: a pod or namespace with true in its name is not privileged" {
+    PRIV=$'truenas/true-app\tfalse '; _run
+    ! grep -F "Privileged pod" "$FINDINGS_FILE" || false
+    _has "No privileged pods (outside kube-system)"
 }
 
 @test "k8s: anonymous access is judged by a request without credentials" {
