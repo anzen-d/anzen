@@ -49,6 +49,7 @@ run_cert_expiry_check() {
                 -servername "$host" 2>/dev/null \
             | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2-)
         if [ -z "$end" ]; then
+            f_status error
             warn "No TLS certificate from $host:$port (unreachable or not TLS)"
             continue
         fi
