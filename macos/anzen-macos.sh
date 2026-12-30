@@ -336,15 +336,18 @@ check_inventory() {
 
 check_updates() {
     section "Software Update"
-    local p=/Library/Preferences/com.apple.SoftwareUpdate key val
+    local p=/Library/Preferences/com.apple.SoftwareUpdate key val src fix
     for key in AutomaticCheckEnabled AutomaticDownload CriticalUpdateInstall ConfigDataInstall; do
-        val=$(_defaults "$p" "$key")
-        [ -n "$val" ] && f_evidence command "defaults read $p $key" "$val"
+        # A value set by a profile (MDM) wins over the local one
+        src="/Library/Managed Preferences/com.apple.SoftwareUpdate"; fix="# change $key in the management profile (MDM): it wins over the local setting"
+        val=$(_defaults "$src" "$key")
+        [ -n "$val" ] || { src=$p; fix="sudo defaults write $p $key -bool true"; val=$(_defaults "$p" "$key"); }
+        [ -n "$val" ] && f_evidence command "defaults read $(_q "$src") $key" "$val"
         case "$key:$val" in
             *:1) ok "$key enabled" ;;
             CriticalUpdateInstall:0|ConfigDataInstall:0)
-                fail "$key disabled — security responses and XProtect/Gatekeeper data are not installed" "sudo defaults write $p $key -bool true" ;;
-            *:0) warn "$key disabled" "sudo defaults write $p $key -bool true" ;;
+                fail "$key disabled — security responses and XProtect/Gatekeeper data are not installed" "$fix" ;;
+            *:0) warn "$key disabled" "$fix" ;;
             *:)  info "$key not set (macOS default applies)" ;;
         esac
         _f_clear

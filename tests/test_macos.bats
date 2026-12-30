@@ -526,3 +526,13 @@ S
     mac --check=ssh
     [[ "$output" == *"[ OK ] SSH password authentication disabled"* ]]
 }
+
+@test "macos: update settings of a management profile win over the local ones" {
+    local b="$BATS_TEST_TMPDIR/mdm"
+    mkdir -p "$b"
+    printf '#!/bin/sh\ncase "$2:$3" in\n"/Library/Managed Preferences/com.apple.SoftwareUpdate:CriticalUpdateInstall") echo 0 ;;\n/Library/Preferences/com.apple.SoftwareUpdate:*) echo 1 ;;\n*) exit 1 ;;\nesac\n' > "$b/defaults"
+    chmod +x "$b/defaults"
+    PATH="$b:$PATH" mac --check=updates
+    [[ "$output" == *"[FAIL] CriticalUpdateInstall disabled"* ]]
+    [[ "$output" == *"[ OK ] ConfigDataInstall enabled"* ]]
+}
