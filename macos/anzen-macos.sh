@@ -297,7 +297,12 @@ check_system() {
     # Since macOS 11, / is the sealed read-only system volume; user data lives on
     # /System/Volumes/Data, which is the one that fills up
     local skip_root=0; df -P -l 2>/dev/null | awk '$6 == "/System/Volumes/Data"' | grep -q . && skip_root=1
-    df -P -l 2>/dev/null | awk -v sr="$skip_root" 'NR > 1 && !(sr && $6 == "/") && $6 !~ "^/(System/Volumes/(VM|Preboot|Update|xarts|iSCPreboot|Hardware)|dev)"' \
+    # A read-only volume (Xcode simulator runtime, mounted .dmg) is full by design
+    { mount 2>/dev/null | sed -n 's/^.* on \(\/.*\) (.*read-only.*)$/RO \1/p'; df -P -l 2>/dev/null; } \
+        | awk -v sr="$skip_root" '/^RO / { ro[substr($0, 4)] = 1; next }
+            /^Filesystem / { next }
+            { mnt = $0; sub(/^.*% +/, "", mnt) }
+            !(mnt in ro) && !(sr && $6 == "/") && $6 !~ "^/(System/Volumes/(VM|Preboot|Update|xarts|iSCPreboot|Hardware)|dev)"' \
         | while read -r line; do
               pct=$(echo "$line" | awk '{ sub(/%/, "", $5); print $5 }')
               mount=$(echo "$line" | awk '{ print $6 }')

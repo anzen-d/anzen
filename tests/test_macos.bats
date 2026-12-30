@@ -469,3 +469,29 @@ Encryption in progress: Percent completed = 12" mac --check=filevault
     mac --check=gatekeeper --json --output="$BATS_TEST_TMPDIR/g.json"
     ! grep -q spctl "$BATS_TEST_TMPDIR/g.json" || false
 }
+
+@test "macos: read-only volumes are full by design and not reported" {
+    local b="$BATS_TEST_TMPDIR/ro"
+    mkdir -p "$b"
+    cat > "$b/df" <<'S'
+#!/bin/sh
+echo 'Filesystem 1024-blocks Used Available Capacity  Mounted on'
+echo '/dev/disk3s5   971350180 66000000 819000000     8%    /System/Volumes/Data'
+echo '/dev/disk7s1    17000000 16500000    500000    98%    /Library/Developer/CoreSimulator/Volumes/iOS_21A328'
+echo '/dev/disk8s1      200000   200000         0   100%    /Volumes/Some App'
+echo '/dev/disk9s1      200000   190000     10000    95%    /Volumes/Backup'
+S
+    cat > "$b/mount" <<'S'
+#!/bin/sh
+echo '/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse, protect, root data)'
+echo '/dev/disk7s1 on /Library/Developer/CoreSimulator/Volumes/iOS_21A328 (apfs, local, nodev, nosuid, read-only, noowners, noatime, nobrowse)'
+echo '/dev/disk8s1 on /Volumes/Some App (hfs, local, nodev, nosuid, read-only, noowners, quarantine)'
+echo '/dev/disk9s1 on /Volumes/Backup (apfs, local, nodev, nosuid, journaled, noowners)'
+S
+    chmod +x "$b/df" "$b/mount"
+    PATH="$b:$PATH" mac --check=system
+    [[ "$output" == *"[ OK ] Disk /System/Volumes/Data: 8% used"* ]]
+    [[ "$output" == *"[FAIL] Disk /Volumes/Backup: 95% used"* ]]
+    [[ "$output" != *CoreSimulator* ]]
+    [[ "$output" != *"/Volumes/Some"* ]]
+}
