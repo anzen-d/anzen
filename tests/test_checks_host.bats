@@ -178,3 +178,34 @@ _sudo() {
     ANZEN_MOUNTS=/dev/null run_files_check > /dev/null || true
     _has 'FAIL	File Permissions	/etc/passwd — 644 bob:bob \(expected owner root\)	'
 }
+
+# ── kernel, modules ──────────────────────────────────────────────────────────
+
+# _conf FAMILY INTERFACE KEY VALUE FORWARDING
+_conf() {
+    mkdir -p "$T/proc/sys/net/$1/conf/$2"
+    echo "$4" > "$T/proc/sys/net/$1/conf/$2/$3"; echo "$5" > "$T/proc/sys/net/$1/conf/$2/forwarding"
+}
+
+@test "kernel: redirects are on for an interface although conf.all is 0" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/checks/kernel.sh"
+    _sysctl() { case $1 in *redirects) echo 0 ;; esac; }
+    _conf ipv4 eth0 accept_redirects 1 0; _conf ipv4 br0 send_redirects 1 1; _conf ipv6 eth0 accept_redirects 0 0
+    ANZEN_PROC="$T/proc" run_kernel_check > /dev/null || true
+    _has '^WARN	[^	]*	ICMP redirects \(IPv4\) accepted by single interfaces'
+    _has '^WARN	[^	]*	Sending ICMP redirects enabled on single interfaces'
+    _hasnt '^WARN	[^	]*	ICMP redirects \(IPv6\)'
+    # A router ignores redirects when conf.all is 0, a host sends none
+    : > "$FINDINGS_FILE"
+    _conf ipv4 eth0 accept_redirects 1 1; _conf ipv4 br0 send_redirects 1 0
+    ANZEN_PROC="$T/proc" run_kernel_check > /dev/null || true
+    _hasnt '^WARN	[^	]*	(Sending )?ICMP redirects'
+}
+
+@test "kernel: AppArmor without a profile in enforce mode is a WARN" {
+    # shellcheck disable=SC2329
+    aa-status() { [ "$1" = --enabled ] || printf '%s\n' '40 profiles are loaded.' "$ENF profiles are in enforce mode."; }
+    ENF=0 _run kernel; _has '^WARN	MAC Framework.*AppArmor is on, but no profile'
+    : > "$FINDINGS_FILE"; ENF=12 _run kernel; _has '^OK	MAC Framework.*AppArmor enabled \(40 profiles, 12 enforcing\)'
+}
