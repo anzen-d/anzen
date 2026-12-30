@@ -38,6 +38,12 @@ _tls_weak_cert() {
     fi
 }
 
+# _cert_epoch DATE — seconds of a date as openssl prints it ("Dec  5 22:20:07 2026
+# GMT"), which the date of BusyBox reads only with its format
+_cert_epoch() {
+    date -d "$1" +%s 2>/dev/null || date -u -D '%b %d %H:%M:%S %Y' -d "$1" +%s 2>/dev/null
+}
+
 # _tls_client PORT ARGS... — s_client to the address PORT listens on. With a time
 # limit: a port that accepts and says nothing would hold the audit for ever
 _tls_client() {
@@ -88,7 +94,7 @@ run_tls_check() {
         expiry=$(openssl x509 -in "$cert" -noout -enddate 2>/dev/null | cut -d= -f2-)
         [ -z "$expiry" ] && continue
         local expiry_epoch
-        expiry_epoch=$(date -d "$expiry" +%s 2>/dev/null) || continue
+        expiry_epoch=$(_cert_epoch "$expiry") || continue
         local now_epoch
         now_epoch=$(date +%s)
         local days_left=$(( (expiry_epoch - now_epoch) / 86400 ))
@@ -129,7 +135,7 @@ run_tls_check() {
         echo "$pem" | _tls_weak_cert "port $port"
         tls_ports+=" $port"
         local expiry_epoch
-        expiry_epoch=$(date -d "$expiry" +%s 2>/dev/null) || continue
+        expiry_epoch=$(_cert_epoch "$expiry") || continue
         local now_epoch
         now_epoch=$(date +%s)
         local days_left=$(( (expiry_epoch - now_epoch) / 86400 ))

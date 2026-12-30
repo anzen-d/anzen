@@ -83,6 +83,16 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "${FINDINGS_FILE}.met
     grep -qE "^FAIL	.*Certificate of localhost:$port expires in [45] days" "$FINDINGS_FILE"
 }
 
+@test "cert_expiry: the date of BusyBox reads the dates of openssl" {
+    command -v busybox >/dev/null || skip "no BusyBox"
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/plugins/cert_expiry.sh"
+    openssl() { cat >/dev/null; echo "notAfter=Dec  5 22:20:07 2020 GMT"; }
+    date() { busybox date "$@"; }
+    CERT_EXPIRY_HOSTS=example.com run_cert_expiry_check > /dev/null
+    grep -q "^FAIL	.*Certificate of example.com:443 EXPIRED" "$FINDINGS_FILE"
+}
+
 _npm_host() {
     # _npm_host ID NAME BODY — write a proxy host file like NPM generates
     mkdir -p "$T/npm/nginx/proxy_host"
