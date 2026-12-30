@@ -36,6 +36,15 @@ _modules_ondemand_check() {
     fi
 }
 
+# _modprobe_blocked MODULE — true if modprobe.d stops it, with "blacklist" or with
+# an "install" line that runs nothing (the way the CIS benchmarks do it)
+_modprobe_blocked() {
+    local m=${1//[_-]/[_-]}
+    # shellcheck disable=SC2086
+    grep -rqsE "^[[:space:]]*(blacklist[[:space:]]+$m[[:space:]]*(#|\$)|install[[:space:]]+$m[[:space:]]+(/usr)?/bin/(true|false))" \
+        ${ANZEN_MODPROBE_DIRS:-/etc/modprobe.d /run/modprobe.d /usr/lib/modprobe.d /lib/modprobe.d}
+}
+
 # _initramfs_update — the command that builds the early boot image again
 _initramfs_update() {
     case "${PKG_MGR:-apt}" in
@@ -110,7 +119,7 @@ run_modules_check() {
     fi
 
     # Check if usb-storage is blacklisted (common hardening)
-    if grep -rq "^blacklist usb.storage" /etc/modprobe.d/ 2>/dev/null; then
+    if _modprobe_blocked usb-storage; then
         ok "usb-storage module blacklisted"
     else
         warn "usb-storage not blacklisted (disable if USB storage not needed)"
@@ -120,9 +129,7 @@ run_modules_check() {
     # Check network protocol modules that are rarely needed
     local unused_proto_mods=()
     for mod in dccp sctp rds tipc; do
-        if grep -rq "^blacklist $mod" /etc/modprobe.d/ 2>/dev/null; then
-            continue
-        fi
+        _modprobe_blocked "$mod" && continue
         unused_proto_mods+=("$mod")
     done
 
@@ -139,9 +146,11 @@ run_modules_check() {
 
     # Check kernel module signing
     local signing_pol
-    signing_pol=$(cat /proc/sys/kernel/kexec_load_disabled 2>/dev/null)
+    signing_pol=$(_sysctl kernel.kexec_load_disabled 2>/dev/null)
     if [ "${signing_pol:-0}" -eq 1 ]; then
         ok "kexec loading disabled"
+    elif [ -z "$signing_pol" ]; then
+        info "kexec: not available on this kernel"
     else
         warn "kexec loading not disabled"
         remedy "sysctl -w kernel.kexec_load_disabled=1 && echo 'kernel.kexec_load_disabled=1' >> /etc/sysctl.d/99-anzen-hardening.conf"

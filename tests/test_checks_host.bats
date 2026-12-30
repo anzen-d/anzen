@@ -209,3 +209,24 @@ _conf() {
     ENF=0 _run kernel; _has '^WARN	MAC Framework.*AppArmor is on, but no profile'
     : > "$FINDINGS_FILE"; ENF=12 _run kernel; _has '^OK	MAC Framework.*AppArmor enabled \(40 profiles, 12 enforcing\)'
 }
+
+@test "modules: an install line blocks a module, a longer name does not" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/checks/modules.sh"
+    mkdir "$T/modprobe"; export ANZEN_MODPROBE_DIRS="$T/modprobe"
+    printf 'install usb-storage /bin/false\nblacklist rds_tcp\ninstall tipc /usr/bin/true # no\nblacklist sctp\n' > "$T/modprobe/a.conf"
+    _modprobe_blocked usb-storage; _modprobe_blocked usb_storage; _modprobe_blocked tipc; _modprobe_blocked sctp
+    ! _modprobe_blocked rds || false
+    ! _modprobe_blocked dccp || false
+}
+
+@test "modules: a kernel without kexec is no WARN" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/checks/modules.sh"
+    _sysctl() { return 1; }
+    run_modules_check > /dev/null 2>&1 || true
+    _has '^INFO	[^	]*	kexec: not available'
+    _hasnt 'kexec loading not disabled'
+}
+
+# ── PATH, compilers, drift ───────────────────────────────────────────────────
