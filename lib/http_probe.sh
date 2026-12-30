@@ -8,6 +8,9 @@
 # _CURL_RESOLVE_FLAGS may be set by pentest_external (--resolve-to).
 _CURL_RESOLVE_FLAGS="${_CURL_RESOLVE_FLAGS:-}"
 
+# HSTS that is on: "max-age=0" tells browsers to forget it (RFC 6797, 6.1.1)
+_HSTS_ON='^strict-transport-security:.*max-age *= *"\{0,1\}0*[1-9]'
+
 _http_code() {
     local url=$1
     # shellcheck disable=SC2086
