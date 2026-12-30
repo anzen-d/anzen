@@ -453,3 +453,10 @@ system/x;touch pwned3" ]
     [[ "$output" == *"[WARN] System Integrity Protection in a custom/partial configuration"* ]]
     [[ "$output" != *"[ OK ]"* ]]
 }
+
+@test "macos: FileVault that is still encrypting is not on yet" {
+    STUB_FILEVAULT="On.
+Encryption in progress: Percent completed = 12" mac --check=filevault
+    [[ "$output" == *"[INFO] FileVault encryption in progress"* ]]
+    [[ "$output" != *"[ OK ]"* ]]
+}

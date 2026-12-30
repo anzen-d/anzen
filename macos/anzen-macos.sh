@@ -361,6 +361,8 @@ check_filevault() {
     local s; s=$(fdesetup status 2>/dev/null)
     f_evidence command "fdesetup status" "$s"
     case $s in
+        # fdesetup says "FileVault is On." from the first encrypted block
+        *"Encryption in progress"*) f_status manual; info "FileVault encryption in progress" ;;
         *"FileVault is On"*)  ok "FileVault is on" ;;
         *"FileVault is Off"*)
             V2_REMEDY="sudo fdesetup enable  # asks for a password and shows the recovery key: store the key before you close the window"
