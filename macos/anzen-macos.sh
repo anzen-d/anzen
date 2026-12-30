@@ -486,6 +486,20 @@ _ssh_details() {
     [ -z "$2" ] || { f_status error; f_evidence file "$SSHD_DIR/sshd_config" "not readable:$2"; }
 }
 
+# _sshd_value KEYWORD — global value of a sshd keyword in lower case. sshd keeps the
+# first value, and Apple's sshd_config includes sshd_config.d/* (every name) at its top.
+# A line in a Match block, which ends with its file, is not for every login
+_sshd_value() {
+    local f v
+    for f in "$SSHD_DIR"/sshd_config.d/* "$SSHD_DIR/sshd_config"; do
+        [ -f "$f" ] && [ -r "$f" ] || continue
+        v=$(awk -v key="$1" '{ gsub(/["\r]/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]*=[ \t]*/, " ") }
+            tolower($1) == "match" { m = tolower($2) != "all"; next }
+            !m && tolower($1) == key { print tolower($2); exit }' "$f")
+        [ -z "$v" ] || { printf '%s\n' "$v"; return 0; }
+    done
+}
+
 check_ssh() {
     section "SSH Configuration"
     local cfg="$SSHD_DIR/sshd_config" v f sockets unread=""
@@ -495,18 +509,17 @@ check_ssh() {
         info "Remote Login (SSH) not listening — skipping"
         return 0
     fi
-    for f in "$cfg" "$SSHD_DIR"/sshd_config.d/*.conf; do
-        case $f in *'/*.conf') continue ;; esac   # no file there
+    for f in "$cfg" "$SSHD_DIR"/sshd_config.d/*; do
+        case $f in *'/*') continue ;; esac   # no file there
         [ -r "$f" ] || unread="$unread $f"
     done
-    # sshd keeps the first value, and Apple's sshd_config includes the folder at its top
-    v=$( { cat "$SSHD_DIR"/sshd_config.d/*.conf "$cfg" 2>/dev/null; } | awk 'tolower($1) == "permitrootlogin" { print tolower($2); exit }')
+    v=$(_sshd_value permitrootlogin)
     _ssh_details "$v" "$unread"
     case $v in
         yes) fail "PermitRootLogin yes — direct root login allowed" "echo 'PermitRootLogin no' | sudo tee -a /etc/ssh/sshd_config.d/100-anzen.conf" ;;
         *) ok "Root login over SSH not allowed (${v:-default})" ;;
     esac
-    v=$( { cat "$SSHD_DIR"/sshd_config.d/*.conf "$cfg" 2>/dev/null; } | awk 'tolower($1) == "passwordauthentication" { print tolower($2); exit }')
+    v=$(_sshd_value passwordauthentication)
     _ssh_details "$v" "$unread"
     case $v in
         no) ok "SSH password authentication disabled" ;;

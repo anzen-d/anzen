@@ -495,3 +495,18 @@ S
     [[ "$output" != *CoreSimulator* ]]
     [[ "$output" != *"/Volumes/Some"* ]]
 }
+
+@test "macos: sshd settings in a Match block or a file without .conf are read as sshd does" {
+    local d="$BATS_TEST_TMPDIR/ssh-match"
+    mkdir -p "$d/sshd_config.d"
+    export ANZEN_SSHD_DIR="$d"
+    # One user without passwords is not everybody
+    printf 'Match User backup\n  PasswordAuthentication no\n' > "$d/sshd_config.d/10-backup.conf"
+    echo 'UsePAM yes' > "$d/sshd_config"
+    mac --check=ssh
+    [[ "$output" == *"[WARN] SSH password authentication enabled"* ]]
+    # Apple's sshd_config has "Include /etc/ssh/sshd_config.d/*"
+    echo 'PermitRootLogin = "yes"' > "$d/sshd_config.d/20-local"
+    mac --check=ssh
+    [[ "$output" == *"[FAIL] PermitRootLogin yes"* ]]
+}
