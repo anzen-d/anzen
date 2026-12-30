@@ -309,7 +309,10 @@ custom_conf() {
     source "$ANZEN_DIR/lib/checks/path_check.sh"
     local n i dir="$WORK/bin2"; mkdir "$dir"
     # find gives $n files that exist, systemctl gives $n services
-    find() { for ((i = 1; i <= n; i++)); do echo "$dir/f$i"; done; }
+    find() {
+        local nul=false; [[ " $* " != *" -print0 "* ]] || nul=true
+        for ((i = 1; i <= n; i++)); do if ! $nul; then echo "$dir/f$i"; else printf '%s\0' "$dir/f$i"; fi; done
+    }
     systemctl() { case "$1 $2" in "list-units "*) for ((i = 1; i <= n; i++)); do echo "app$i.service loaded"; done ;; esac; }
     stat() { case "$2" in %U) echo nobody ;; *) echo 666 ;; esac; }
     openssl() { return 1; }; ss() { :; }
