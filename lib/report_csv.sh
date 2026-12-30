@@ -15,6 +15,7 @@ generate_csv_report() {
             # Quote every field; a leading = + - @ would run as a formula in
             # spreadsheets (CSV injection), so it gets a leading apostrophe
             function q(v) { if (v ~ /^[=+@-]/) v = "'\''" v; gsub(/"/, "\"\"", v); return "\"" v "\"" }
-            { printf "%s,%s,%s,%s,%s,%s,%s,%s\r\n", q(host), q(date), q($1), q($2), q($4), q($3), q($5), q($7) }'
+            { printf "%s,%s,%s,%s,%s,%s,%s,%s\r\n", q(host), q(date), q($1), q($2), q($4), q($3), q($5), q($7) }' \
+        | cat   # BusyBox awk does not notice a full disk
     } > "$out"
 }
