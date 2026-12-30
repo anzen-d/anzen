@@ -30,26 +30,42 @@ run_system_check() {
     if [ -f /var/run/reboot-required ]; then
         warn "System reboot required (pending kernel or package update)"
         remedy "shutdown -r +1 'Scheduled reboot for pending updates'  # or: reboot"
-    else
+    elif [ "$OS_FAMILY" = "debian" ]; then
         ok "No reboot required"
+    else
+        # Only Debian and its derivatives write that file
+        info "No marker file for a pending reboot on this distribution: only the kernel is compared"
     fi
 
     # Kernel vs installed
-    if [ "$OS_FAMILY" = "debian" ]; then
+    local _k INSTALLED_KERNEL="" RUNNING_KERNEL; RUNNING_KERNEL=$(uname -r)
+    case $OS_FAMILY in
+    debian|rhel|suse)
         # Compare kernel releases, not package versions: package linux-image-6.8.0-155-generic
         # has version 6.8.0-155.155, which never contains uname -r (6.8.0-155-generic).
         # /boot/vmlinuz-<release> covers Debian, Ubuntu and Proxmox (proxmox-kernel-*) alike.
-        local _k INSTALLED_KERNEL=""
         INSTALLED_KERNEL=$(for _k in "${ANZEN_BOOT_DIR:-/boot}"/vmlinuz-*; do
             [ -f "$_k" ] && printf '%s\n' "${_k##*/vmlinuz-}"; done | sort -V | tail -1)
-        RUNNING_KERNEL=$(uname -r)
-        if [ -n "$INSTALLED_KERNEL" ] && [ "$INSTALLED_KERNEL" != "$RUNNING_KERNEL" ]; then
+        ;;
+    arch|alpine)
+        # An update replaces the kernel: the modules of the running one are gone
+        for _k in "${ANZEN_MODULES_DIR:-/lib/modules}"/[0-9]*; do
+            [ -d "$_k" ] || continue
+            INSTALLED_KERNEL=${_k##*/}
+            [ "$INSTALLED_KERNEL" != "$RUNNING_KERNEL" ] || break
+        done
+        ;;
+    esac
+    case $OS_FAMILY in debian|rhel|suse|arch|alpine)
+        if [ -z "$INSTALLED_KERNEL" ]; then
+            info "Running kernel not compared: no installed kernel found (container?)"
+        elif [ "$INSTALLED_KERNEL" != "$RUNNING_KERNEL" ]; then
             warn "Running kernel ($RUNNING_KERNEL) differs from latest installed — reboot needed"
             remedy "reboot"
         else
             ok "Running kernel is current"
-        fi
-    fi
+        fi ;;
+    esac
 
     # /tmp sticky bit
     TMP_PERM=$(stat -c "%a" /tmp 2>/dev/null)
@@ -92,22 +108,28 @@ run_system_check() {
     fi
 
     # Disk usage
-    while read -r line; do
-        usage=$(echo "$line" | awk '{print $5}' | tr -d '%')
-        mount=$(echo "$line" | awk '{print $6}')
-        size=$(echo "$line" | awk '{print $2}')
-        used=$(echo "$line" | awk '{print $3}')
+    # df -P: BusyBox has no --output. The numbers are found from their form, because
+    # a network share can have spaces in its name
+    local line source size used avail usage target mount seen=" "
+    local df_re='^(.*[^[:space:]])[[:space:]]+([0-9.,]+[A-Za-z]*)[[:space:]]+([0-9.,]+[A-Za-z]*)[[:space:]]+(-?[0-9.,]+[A-Za-z]*)[[:space:]]+([0-9]+)%[[:space:]]+(.*)$'
+    while IFS= read -r line; do
+        [[ $line =~ $df_re ]] || continue
+        source=${BASH_REMATCH[1]} size=${BASH_REMATCH[2]} used=${BASH_REMATCH[3]}
+        avail=${BASH_REMATCH[4]} usage=${BASH_REMATCH[5]} target=${BASH_REMATCH[6]}
+        [[ ! $source =~ tmpfs|loop|udev|squashfs|overlay ]] || continue
+        # one line per volume: NFS exports/bind mounts of it repeat its numbers
+        [[ $seen != *" $size/$used/$avail "* ]] || continue
+        seen+="$size/$used/$avail "
+        mount=${target%% *}   # finding IDs come from this text: keep it as it was
         if [ "$usage" -ge "${DISK_FAIL_PCT:-90}" ] 2>/dev/null; then
             fail "Disk $mount: ${usage}% used ($used / $size)"
-            remedy "du -sh $(_q "$mount")/* 2>/dev/null | sort -rh | head -20  # find large files"
+            remedy "du -sh $(_q "$target")/* 2>/dev/null | sort -rh | head -20  # find large files"
         elif [ "$usage" -ge "${DISK_WARN_PCT:-75}" ] 2>/dev/null; then
             warn "Disk $mount: ${usage}% used ($used / $size)"
         else
             ok "Disk $mount: ${usage}% used ($used / $size)"
         fi
-    done < <(df -h --output=source,size,used,avail,pcent,target 2>/dev/null \
-        | tail -n +2 | grep -v "tmpfs\|devtmpfs\|loop\|udev\|squashfs\|overlay" \
-        | awk '!seen[$2 FS $3 FS $4]++')  # one line per volume: NFS exports/bind mounts of it repeat its numbers
+    done < <(LC_ALL=C df -hP 2>/dev/null | tail -n +2)
 
     # Running services
     if command -v systemctl &>/dev/null; then

@@ -54,7 +54,7 @@ _v1() { cut -f1,4 "$FINDINGS_FILE" | tr '\t' ' '; }
 
 _ssh() {
     _load ssh
-    sshd() { printf '%s\n' 'port 22' 'permitrootlogin yes' 'passwordauthentication no' 'maxauthtries 6' \
+    sshd() { printf '%s\n' 'port 22' 'permitrootlogin yes' 'passwordauthentication no' 'maxauthtries 6' 'usedns yes' \
                     'ciphers aes256-ctr' 'macs hmac-sha2-256' 'kexalgorithms curve25519-sha256'; }
     _sysctl() { echo 1024; }
     _invoking_user() { echo alice; }
@@ -440,6 +440,7 @@ V1
 
 @test "evidence users: sudo rules that cannot be listed are an error" {
     _load users
+    export ANZEN_ETC="$BATS_TEST_TMPDIR"; : > "$ANZEN_ETC/passwd"   # no other users
     _invoking_user() { echo alice; }
     sudo() { return 1; }
     run_users_check >/dev/null || true; _no_leak

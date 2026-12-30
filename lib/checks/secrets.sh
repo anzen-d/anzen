@@ -14,11 +14,11 @@ _key_files() {
                      -o -name site-packages -o -name .cache -o -path "*/go/pkg/mod"
                      -o -path "*/containers/storage/overlay" -o -path "*/docker/overlay2"
                      -o -path "*/ca-trust" -o -path "*/ca-certificates" \) -prune -o )
-    local roots=(/home /root /etc/ssl /opt /srv)
+    local roots=(/home /root "${ANZEN_ETC:-/etc}" /opt /srv)
     # One walk: by-name matches print directly, .pem/.key go to batched grep
-    find "${roots[@]}" -xdev "${skip[@]}" -type f -perm /027 \
+    find -H "${roots[@]}" -xdev "${skip[@]}" -type f -perm /027 \
         \( \( -name "id_rsa" -o -name "id_ecdsa" -o -name "id_ed25519" -o -name "*.p12" \) -print \
-        -o \( -name "*.pem" -o -name "*.key" \) \
+        -o \( -name "*.pem" -o -name "*.key" -o -name "ssh_host_*_key" \) \
         -exec grep -lE -- '-----BEGIN ([A-Z]+ )?PRIVATE KEY-----' {} + \) 2>/dev/null
 }
 
@@ -69,7 +69,7 @@ run_secrets_check() {
     for f in /root/.aws/credentials /home/*/.aws/credentials; do
         [ -f "$f" ] || continue
         PERM=$(stat -c "%a" "$f" 2>/dev/null)
-        if [ "$PERM" != "600" ]; then
+        if [ $((8#${PERM:-0} & 8#077)) -ne 0 ]; then
             f_resource file "$f"
             f_evidence_redacted file "$f"
             fail "AWS credentials file loose permissions: $f ($PERM)"
@@ -92,7 +92,11 @@ run_secrets_check() {
 
     # Hardcoded secrets in config files
     local secret_count=0 files_seen=0
-    local secret_patterns='password\s*=\s*[^$][^\s]{3,}|secret\s*=\s*[^$][^\s]{3,}|api_key\s*=\s*[^$][^\s]{3,}|AWS_SECRET|token\s*=\s*[^$][^\s]{3,}'
+    # \s has no meaning inside brackets: [^\s] was "no backslash and no s"
+    local secret_patterns='(password|secret|api_key|token)\s*=\s*[^$[:space:]][^[:space:]]{3,}|AWS_SECRET'
+    # YAML: only a key at the start of a line, without variables, tags and sops values
+    local yaml_pattern='^[[:space:]-]*["'\'']?[a-z0-9_.-]*(password|secret|api_key|token)["'\'']?[[:space:]]*:[[:space:]]+["'\'']?[^][:space:]"'\''$!{<>|&*#[][^[:space:]]{3,}[[:space:]]*(#.*)?$'
+    local yaml_plain=':[[:space:]]+["'\'']?((true|false|null|none)["'\'']?[[:space:]]*(#.*)?$|ENC\[|/|[^[:space:]]*password["'\'']?$)'
     while IFS= read -r f; do
         files_seen=$((files_seen+1))
         [ -f "$f" ] || continue
@@ -104,14 +108,15 @@ run_secrets_check() {
             # result was OK. grep -I takes binary files as no match
             grep -qI . "$f" 2>/dev/null || continue
         fi
-        if grep -qEi "$secret_patterns" "$f" 2>/dev/null; then
+        if grep -qEi "$secret_patterns" "$f" 2>/dev/null \
+            || { [[ $f == *.y*ml ]] && grep -qviE "$yaml_plain" < <(grep -Ei "$yaml_pattern" "$f" 2>/dev/null); }; then
             f_resource file "$f"
             f_evidence_redacted file "$f"
             warn "Possible hardcoded secret in: $f"
             secret_count=$((secret_count+1))
             [ "$secret_count" -ge 5 ] && break
         fi
-    done < <(find /etc /opt /srv /var/www -xdev -type f \
+    done < <(find ${ANZEN_CONF_DIRS:-/etc /opt /srv /var/www} -xdev -type f \
         \( -name "*.conf" -o -name "*.cfg" -o -name "*.ini" -o -name "*.yml" -o -name "*.yaml" -o -name "*.env" \) \
         ! -path "*/\.*" 2>/dev/null | head -50)
     [ "$files_seen" -lt 50 ] && [ "$secret_count" -lt 5 ] || f_cut secrets.files.hardcoded

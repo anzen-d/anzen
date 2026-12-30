@@ -12,11 +12,50 @@ _ssh_val() {
     if [ -n "$_SSHD_T_CACHE" ]; then
         echo "$_SSHD_T_CACHE" | grep -i "^${1} " | awk '{print $2}' | tail -1
     else
-        local confd=()
-        [ -d /etc/ssh/sshd_config.d ] && mapfile -t confd < <(ls /etc/ssh/sshd_config.d/*.conf 2>/dev/null)
-        grep -Eih "^\s*${1}\s" /etc/ssh/sshd_config "${confd[@]}" 2>/dev/null \
-            | tail -1 | awk '{print $2}' || true
+        _ssh_file_val "${ANZEN_SSHD_CONFIG:-/etc/ssh/sshd_config}" "${1,,}" || true
     fi
+}
+
+# _ssh_file_val FILE KEY — the value sshd would use for KEY (lower case): the
+# first one it meets, with Include files read where they stand, and nothing
+# from a Match block. Returns 1 when KEY is not set, 2 when a file that comes
+# before the value cannot be read
+_ssh_file_val() {
+    local key args f rc inc
+    [ -r "$1" ] || return 2
+    [ "${#FUNCNAME[@]}" -lt 30 ] || return 1   # a file that includes itself
+    while read -r key args; do
+        case ${key,,} in
+            match) break ;;
+            include)
+                # shellcheck disable=SC2086  # a list of glob patterns
+                for inc in ${args//\"/}; do
+                    [[ $inc == /* ]] || inc="/etc/ssh/$inc"
+                    [ ! -d "${inc%/*}" ] || [ -r "${inc%/*}" ] || return 2
+                    for f in $inc; do
+                        [ -e "$f" ] || continue
+                        _ssh_file_val "$f" "$2"; rc=$?
+                        [ "$rc" -eq 1 ] || return "$rc"
+                    done
+                done ;;
+            "$2")
+                args=${args//\"/}
+                echo "${args%%[[:space:]]*}"
+                return 0 ;;
+        esac
+    done < <(sed -E 's/^[[:space:]]*([A-Za-z0-9]+)[[:space:]]*=?[[:space:]]*/\1 /' "$1")
+    return 1
+}
+
+# _ssh_secs VALUE — an sshd time ("90", "2m", "1h30m") in seconds
+_ssh_secs() {
+    awk -v v="$1" 'BEGIN { u["s"] = 1; u["m"] = 60; u["h"] = 3600; u["d"] = 86400; u["w"] = 604800
+        v = tolower(v)
+        while (match(v, /^[0-9]+[smhdw]?/)) {
+            p = substr(v, 1, RLENGTH); v = substr(v, RLENGTH + 1); c = substr(p, length(p))
+            t += (c in u) ? substr(p, 1, length(p) - 1) * u[c] : p
+        }
+        print t + 0 }'
 }
 
 # _ssh_seen KEY — resource and evidence of the next finding: the value read for
@@ -141,6 +180,11 @@ _ssh_sshole_check() {
     local pw; pw=$(_sx_val PasswordAuthentication | tr 'A-Z' 'a-z')
     if ! _ssh_sshole_unfixed; then
         _sshole_seen "$@"
+        if [ -z "$_SSHOLE_VER" ]; then
+            f_status error
+            warn "${pre}Could not check OpenSSH for the SSHole bug (CVE-2026-123158): version unknown"
+            return 0
+        fi
         ok "${pre}OpenSSH has the SSHole fix (CVE-2026-123158)"
         return 0
     fi
@@ -172,7 +216,10 @@ run_ssh_check() {
 
     # Filled here, in this shell: _ssh_val runs in $(...) and cannot keep it
     _SSHD_T_CACHE=$(_priv sshd -T 2>/dev/null || true)
-    if [ -z "$_SSHD_T_CACHE" ] && [ ! -r /etc/ssh/sshd_config ]; then
+    local file_rc=0
+    # No key is named "-": this reads all files and finds out if one is not readable
+    [ -n "$_SSHD_T_CACHE" ] || _ssh_file_val "${ANZEN_SSHD_CONFIG:-/etc/ssh/sshd_config}" - || file_rc=$?
+    if [ "$file_rc" -eq 2 ]; then
         # Without either source every setting would read as its default
         f_resource service "sshd${SSH_PORT:+:$SSH_PORT}"
         f_status error
@@ -190,7 +237,8 @@ run_ssh_check() {
         info "Authorized keys: $f ($COUNT key(s))"
         KEY_COUNT=$((KEY_COUNT + COUNT))
         PERM=$(stat -c "%a" "$f" 2>/dev/null)
-        if [ "$PERM" != "600" ] && [ "$PERM" != "644" ]; then
+        # sshd refuses a file that others can write; reading it is harmless
+        if (( 8#${PERM:-0} & ~8#644 )); then
             f_resource file "$f"
             f_evidence command "stat $f" "mode $PERM"
             warn "Loose permissions on $f: $PERM"
@@ -217,7 +265,7 @@ _ssh_settings_check() {
         _ssh_seen Port
         warn "SSH on default port 22"
         remedy "sed -i '1i Port 2222' /etc/ssh/sshd_config && $(_sshd_reload)"
-    elif [ "$((10#$SSH_PORT))" -ge "$((10#$UNPRIV_START))" ] 2>/dev/null; then
+    elif [ "$SSH_PORT" -ge "${UNPRIV_START:-1024}" ] 2>/dev/null; then
         _ssh_seen Port
         warn "SSH port $SSH_PORT is in unprivileged range (>= $UNPRIV_START)"
     else
@@ -226,7 +274,7 @@ _ssh_settings_check() {
     fi
 
     # PermitRootLogin
-    VAL=$(_ssh_val "PermitRootLogin"); VAL=${VAL:-yes}
+    VAL=$(_ssh_val "PermitRootLogin"); VAL=${VAL:-prohibit-password}
     if grep -qi "^yes$" <<< "$VAL"; then
         _ssh_seen PermitRootLogin
         fail "PermitRootLogin: yes — direct root SSH login allowed"
@@ -375,12 +423,12 @@ _ssh_settings_check() {
     fi
 
     # ClientAliveInterval
-    VAL=$(_ssh_val "ClientAliveInterval"); VAL=${VAL:-0}
-    if [ "$((10#$VAL))" -eq 0 ] 2>/dev/null; then
+    VAL=$(_ssh_secs "$(_ssh_val "ClientAliveInterval")")
+    if [ "$VAL" -eq 0 ]; then
         _ssh_seen ClientAliveInterval
         warn "ClientAliveInterval: 0 — idle sessions never time out"
         remedy "sed -i '1i ClientAliveInterval 300' /etc/ssh/sshd_config && sed -i '1i ClientAliveCountMax 2' /etc/ssh/sshd_config && $(_sshd_reload)"
-    elif [ "$((10#$VAL))" -le 300 ] 2>/dev/null; then
+    elif [ "$VAL" -le 300 ]; then
         _ssh_seen ClientAliveInterval
         ok "ClientAliveInterval: ${VAL}s"
     else
@@ -389,8 +437,12 @@ _ssh_settings_check() {
     fi
 
     # LoginGraceTime
-    VAL=$(_ssh_val "LoginGraceTime"); VAL=${VAL:-120}
-    if [ "$((10#$VAL))" -gt 60 ] 2>/dev/null; then
+    VAL=$(_ssh_val "LoginGraceTime"); VAL=$(_ssh_secs "${VAL:-120}")
+    if [ "$VAL" -eq 0 ]; then
+        _ssh_seen LoginGraceTime
+        warn "LoginGraceTime: 0 — no time limit for a login"
+        remedy "sed -i '1i LoginGraceTime 30' /etc/ssh/sshd_config && $(_sshd_reload)"
+    elif [ "$VAL" -gt 60 ]; then
         _ssh_seen LoginGraceTime
         warn "LoginGraceTime: ${VAL}s (recommended ≤ 60)"
         remedy "sed -i '1i LoginGraceTime 30' /etc/ssh/sshd_config && $(_sshd_reload)"
@@ -400,7 +452,7 @@ _ssh_settings_check() {
     fi
 
     # UseDNS
-    VAL=$(_ssh_val "UseDNS"); VAL=${VAL:-yes}
+    VAL=$(_ssh_val "UseDNS"); VAL=${VAL:-no}
     if grep -qi "^yes$" <<< "$VAL"; then
         _ssh_seen UseDNS
         warn "UseDNS: yes — can slow logins"

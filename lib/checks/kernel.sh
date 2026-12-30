@@ -8,6 +8,27 @@ _SYSCTL_CONF="/etc/sysctl.d/99-anzen-hardening.conf"
 # _kernel_seen KEY VALUE — resource and evidence of a finding about a sysctl
 _kernel_seen() { f_resource sysctl "$1"; f_evidence command "sysctl -n $1" "$2"; }
 
+# _redirect_ifaces ipv4|ipv6 accept|send — interfaces where the setting is 1 and
+# takes effect although conf.all is 0. A host (forwarding off) accepts redirects
+# when "all" or the interface says so, IPv6 looks at the interface only; a router
+# sends them when one of the two says so (ip-sysctl.rst of the kernel)
+_redirect_ifaces() {
+    local f dir name on fwd
+    for f in "${ANZEN_PROC:-/proc}/sys/net/$1/conf"/*/"$2_redirects"; do
+        dir=${f%/*}; name=${dir##*/}
+        case $name in all|default|lo) continue ;; esac
+        { read -r on < "$f"; read -r fwd < "$dir/forwarding"; } 2>/dev/null || continue
+        [ "$on" = 1 ] || continue
+        case $2$fwd in accept0|send1) printf '%s ' "$name" ;; esac
+    done
+}
+
+# _redirects_off ipv4|ipv6 accept|send
+_redirects_off() {
+    local d="/proc/sys/net/$1/conf" key="net.$1.conf" fix="$2_redirects"
+    remedy "echo 0 | tee $d/*/$fix >/dev/null; echo '$key.all.$fix=0' >> $_SYSCTL_CONF; echo '$key.default.$fix=0' >> $_SYSCTL_CONF"
+}
+
 run_kernel_check() {
     section "Kernel Hardening (sysctl)"
 
@@ -36,8 +57,17 @@ run_kernel_check() {
     _sysctl_check net.ipv4.tcp_syncookies         1 "TCP SYN cookies"             warn
     _sysctl_check net.ipv4.conf.all.log_martians  1 "Log martian packets"         warn
     _sysctl_check net.ipv4.conf.all.rp_filter     1 "Reverse path filtering"      warn
-    _sysctl_check net.ipv4.conf.all.accept_redirects   0 "ICMP redirects (IPv4)" warn
-    _sysctl_check net.ipv6.conf.all.accept_redirects   0 "ICMP redirects (IPv6)" warn
+    local fam ifs
+    for fam in 4 6; do
+        ifs=$(_redirect_ifaces "ipv$fam" accept)
+        if [ -n "$ifs" ] && [ "$(_sysctl "net.ipv$fam.conf.all.accept_redirects" 2>/dev/null)" = 0 ]; then
+            _kernel_seen "net.ipv$fam.conf.INTERFACE.accept_redirects" "1 on: $ifs"
+            warn "ICMP redirects (IPv$fam) accepted by single interfaces, although conf.all is 0"
+            _redirects_off "ipv$fam" accept
+        else
+            _sysctl_check "net.ipv$fam.conf.all.accept_redirects" 0 "ICMP redirects (IPv$fam)" warn
+        fi
+    done
     _sysctl_check net.ipv4.conf.all.accept_source_route 0 "Source routing (IPv4)" warn
     _sysctl_check net.ipv6.conf.all.accept_source_route 0 "Source routing (IPv6)" warn
     _sysctl_check net.ipv4.icmp_echo_ignore_broadcasts 1 "Ignore ICMP broadcasts" warn
@@ -73,6 +103,10 @@ run_kernel_check() {
         _kernel_seen net.ipv4.conf.all.send_redirects "$sr"
         warn "Sending ICMP redirects enabled"
         remedy "sysctl -w net.ipv4.conf.all.send_redirects=0 && echo 'net.ipv4.conf.all.send_redirects=0' >> $_SYSCTL_CONF"
+    elif ifs=$(_redirect_ifaces ipv4 send); [ -n "$ifs" ]; then
+        _kernel_seen net.ipv4.conf.INTERFACE.send_redirects "1 on: $ifs"
+        warn "Sending ICMP redirects enabled on single interfaces, although conf.all is 0"
+        _redirects_off ipv4 send
     else
         _kernel_seen net.ipv4.conf.all.send_redirects "$sr"
         ok "Sending ICMP redirects disabled"
@@ -149,13 +183,22 @@ run_kernel_check() {
 
     local mac_found=false
 
-    if command -v aa-status &>/dev/null || [ -d /sys/kernel/security/apparmor ]; then
+    if ! command -v aa-status &>/dev/null; then
+        if [ -d /sys/kernel/security/apparmor ]; then
+            f_status error
+            info "AppArmor is in the kernel, but aa-status is not installed: profiles not checked"
+            mac_found=true
+        fi
+    else
         if aa-status --enabled 2>/dev/null; then
             local profiles enforcing
             profiles=$(aa-status 2>/dev/null | grep "profiles are loaded" | awk '{print $1}')
             enforcing=$(aa-status 2>/dev/null | grep "profiles are in enforce mode" | awk '{print $1}')
             f_evidence command aa-status "${profiles:-?} profiles loaded, ${enforcing:-?} in enforce mode"
-            ok "AppArmor enabled (${profiles:-?} profiles, ${enforcing:-?} enforcing)"
+            if [ "$enforcing" = 0 ]; then
+                warn "AppArmor is on, but no profile is in enforce mode"
+                remedy "# load the profiles of your distribution (package apparmor, on Debian and Ubuntu also apparmor-profiles): systemctl enable --now apparmor. Then check with aa-status"
+            else ok "AppArmor enabled (${profiles:-?} profiles, ${enforcing:-?} enforcing)"; fi
             mac_found=true
         else
             f_evidence command "aa-status --enabled" "exit status not 0"

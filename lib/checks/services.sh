@@ -65,7 +65,7 @@ run_services_check() {
     IPS_FOUND=false
 
     if command -v fail2ban-client &>/dev/null; then
-        STATUS=$(systemctl is-active fail2ban 2>/dev/null || echo "unknown")
+        STATUS=$(_svc_state fail2ban || true)
         if [ "$STATUS" = "active" ]; then
             f_resource service fail2ban
             f_evidence command "systemctl is-active fail2ban" "$STATUS"
@@ -88,7 +88,7 @@ run_services_check() {
     fi
 
     if command -v cscli &>/dev/null; then
-        STATUS=$(systemctl is-active crowdsec 2>/dev/null || echo "unknown")
+        STATUS=$(_svc_state crowdsec || true)
         if [ "$STATUS" = "active" ]; then
             f_resource service crowdsec
             f_evidence command "systemctl is-active crowdsec" "$STATUS"
@@ -125,16 +125,23 @@ run_services_check() {
             f_evidence command "ss -tln" "$(_svc_where 5432)"
             ok "PostgreSQL bound to localhost"
         fi
-        PG_HBA=$(find /etc/postgresql /var/lib/postgresql -name pg_hba.conf 2>/dev/null | head -1)
+        # One file per cluster, all of them count: the one with trust is shown
+        local _hba _trust='^[^#]*[[:space:]]trust[[:space:]]*(#.*)?$'
+        PG_HBA=""
+        while IFS= read -r _hba; do
+            [ -n "$PG_HBA" ] || PG_HBA=$_hba
+            [ -r "$_hba" ] || { PG_HBA=$_hba; continue; }
+            if grep -qE "$_trust" "$_hba"; then PG_HBA=$_hba; break; fi
+        done < <(find ${ANZEN_PG_DIRS:-/etc/postgresql /var/lib/postgresql /var/lib/pgsql} -name pg_hba.conf 2>/dev/null)
         if [ -n "$PG_HBA" ]; then
             if [ ! -r "$PG_HBA" ]; then
                 f_resource service "postgresql:5432"
                 f_status error
                 f_evidence file "$PG_HBA" "not readable"
                 warn "Could not read pg_hba.conf — authentication not checked"
-            elif grep -qE '^[[:space:]]*[^#[:space:]].*[[:space:]]trust$' "$PG_HBA" 2>/dev/null; then
+            elif grep -qE "$_trust" "$PG_HBA" 2>/dev/null; then
                 f_resource service "postgresql:5432"
-                f_evidence file "$PG_HBA" "$(grep -vE "^\s*(#|$)" "$PG_HBA" | grep "[[:space:]]trust$" | head -3 | tr -s '\n\t ' ' ')"
+                f_evidence file "$PG_HBA" "$(grep -E "$_trust" "$PG_HBA" | head -3 | tr -s '\n\t ' ' ')"
                 fail "pg_hba.conf: 'trust' auth — passwordless DB access"
                 remedy "# Give every role that logs in a password first (\\password ROLE in psql, with password_encryption = scram-sha-256), or it is refused. Then copy $PG_HBA, replace 'trust' with 'scram-sha-256', run SELECT pg_reload_conf(); and check that no line of pg_hba_file_rules has an error. Keep a session open until a new login works"
             else
@@ -286,7 +293,11 @@ run_services_check() {
         if command -v testparm &>/dev/null; then
             local shares shares_ok=true
             shares=$(_priv testparm -s 2>/dev/null) || shares_ok=false
-            GUEST=$(echo "$shares" | grep -iE "guest ok|public" | grep -iv "no" | head -5 || true)
+            # A path or a share name with "public" in it gives no access to guests
+            GUEST=""
+            if grep -qiE '^[[:space:]]*(guest ok|public)[[:space:]]*=[[:space:]]*(yes|true|1)' <<< "$shares"; then
+                GUEST=$(echo "$shares" | grep -iE "guest ok|public" | grep -iv "no" | head -5 || true)
+            fi
             if [ -n "$GUEST" ]; then
                 f_resource service "smb:$smb_port"
                 f_evidence command "testparm -s" "$(tr -s '\n\t ' ' ' <<< "$GUEST")"

@@ -19,26 +19,29 @@ _drift_collect() {
     local f u uid shell home line
 
     # Accounts that can log in, and every UID 0 account
-    while IFS=: read -r u _ uid _ _ home shell; do
+    while IFS=: read -r u _ uid _ _ home shell || [ -n "$u" ]; do
+        [ -n "$uid" ] || continue
         [ "$uid" = 0 ] && printf 'uid0\t%s\t-\n' "$u"
-        case "$shell" in */nologin|*/false|"") continue ;; esac
+        # An empty shell field means /bin/sh, see passwd(5)
+        case "$shell" in */nologin|*/false) continue ;; esac
         printf 'user\t%s\t%s\n' "$u" "$uid:$shell"
         # SSH keys: one entry per key line (options or key changed = new entry)
         for f in "$home/.ssh/authorized_keys" "$home/.ssh/authorized_keys2"; do
             [ -f "$f" ] || continue
-            while IFS= read -r line; do
+            # A last line without a newline is a key for sshd too
+            while IFS= read -r line || [ -n "$line" ]; do
                 case "$line" in ""|\#*) continue ;; esac
                 # Shown as "type comment"; options and the key itself are hashed
                 printf 'authkey\t%s %s\t%s\n' "$u" "$(printf '%s' "$line" | _drift_sha)" \
                     "$(awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^(ssh-|ecdsa-|sk-)/) { print $i, $(i + 2); exit } }' <<< "$line")"
             done < "$f"
         done
-    done < /etc/passwd
+    done < "${ANZEN_ETC:-/etc}/passwd"
 
     # Files whose content matters: cron, sudoers, ld.so.preload, systemd units
     # in /etc (packages install theirs under /usr/lib)
     for f in /etc/crontab /etc/cron.d/* /etc/cron.hourly/* /etc/cron.daily/* /etc/cron.weekly/* \
-             /etc/cron.monthly/* /var/spool/cron/crontabs/* /var/spool/cron/*; do
+             /etc/cron.monthly/* /var/spool/cron/crontabs/* /var/spool/cron/tabs/* /var/spool/cron/*; do
         [ -f "$f" ] && printf 'cron\t%s\t%s\n' "$f" "$(_drift_sha < "$f")"
     done
     for f in /etc/sudoers /etc/sudoers.d/*; do
@@ -135,6 +138,15 @@ run_drift_check() {
     state="$dir/drift.tsv"
     new=$(umask 077; mktemp)
     _drift_collect | sort -u > "$new"
+
+    if [ ! -s "$new" ]; then
+        # The state always has root: without a file there was no room in /tmp
+        f_status error
+        warn "No new accounts, keys or files could be looked for: the state could not be written to a temporary file"
+        rm -f "$new"
+        return 0
+    fi
+    command -v ss &>/dev/null || { f_status error; info "Listening ports not compared: ss is not installed"; }
 
     if [ ! -s "$state" ]; then
         info "Baseline recorded: $(wc -l < "$new") accounts, keys, units, SUID binaries and ports — changes are reported from the next run"

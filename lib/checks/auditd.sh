@@ -3,12 +3,17 @@
 # Copyright (C) 2026 The Anzen contributors
 # checks/auditd.sh — Audit daemon, NTP time sync, TCP wrappers, rootkit scanners
 
+# _in_container — true in a container: the clock is the clock of the host
+_in_container() {
+    [ -f /.dockerenv ] || [ -f /run/.containerenv ] || systemd-detect-virt -cq 2>/dev/null
+}
+
 run_auditd_check() {
     section "Audit Daemon"
 
     if command -v auditctl &>/dev/null || systemctl list-unit-files auditd.service &>/dev/null 2>&1; then
         local status
-        status=$(systemctl is-active auditd 2>/dev/null || echo "inactive")
+        status=$(_svc_state auditd || true)
         if [ "$status" = "active" ]; then
             f_evidence command "systemctl is-active auditd" "$status"
             ok "auditd is running"
@@ -40,7 +45,7 @@ run_auditd_check() {
     # On Debian and Ubuntu chronyd is an alias, which systemctl enable refuses
     [ "${PKG_MGR:-apt}" != apt ] || unit=chrony
 
-    if systemctl is-active systemd-timesyncd &>/dev/null; then
+    if _svc_state systemd-timesyncd >/dev/null; then
         local sync_info
         sync_info=$(timedatectl 2>/dev/null | grep -E "synchronized|NTP" | head -2 | sed 's/^ *//' | tr '\n' ' ' | xargs)
         ok "systemd-timesyncd active — $sync_info"
@@ -48,7 +53,7 @@ run_auditd_check() {
     fi
 
     if command -v chronyc &>/dev/null; then
-        if systemctl is-active chronyd &>/dev/null || systemctl is-active chrony &>/dev/null; then
+        if _svc_state chronyd chrony >/dev/null; then
             local tracking
             tracking=$(chronyc tracking 2>/dev/null | grep "System time" | head -1 | xargs || true)
             ok "chronyd active${tracking:+ — $tracking}"
@@ -59,16 +64,19 @@ run_auditd_check() {
         fi
     fi
 
-    if command -v ntpq &>/dev/null && ! $ntp_found; then
-        if systemctl is-active ntp &>/dev/null || systemctl is-active ntpd &>/dev/null; then
+    if ! $ntp_found; then
+        # Without ntpq too: OpenNTPD and the ntpd of BusyBox (Alpine) do not have it
+        if _svc_state ntp ntpd ntpsec openntpd >/dev/null; then
             ok "ntpd active"; ntp_found=true
-        else
+        elif command -v ntpq &>/dev/null; then
             warn "ntpd installed but not running"
             remedy "systemctl enable --now ntp"
         fi
     fi
 
-    if ! $ntp_found; then
+    if ! $ntp_found && _in_container; then
+        info "Time service not checked: a container uses the clock of its host"
+    elif ! $ntp_found; then
         fail "No NTP service — clock drift corrupts log timestamps"
         remedy "$(_pkg_install chrony chrony "systemctl enable --now $unit")"
     fi

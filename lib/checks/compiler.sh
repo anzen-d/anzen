@@ -17,10 +17,12 @@ run_compiler_check() {
 
     if [ "${#found_dev[@]}" -gt 0 ]; then
         warn "Compiler/build tools found: ${found_dev[*]}"
+        # Advice only: cc, g++ and go are not package names everywhere, and dkms needs
+        # the compiler to build drivers for the next kernel
         if [ "$OS_FAMILY" = "debian" ]; then
-            remedy "apt-get remove --purge ${found_dev[*]}"
+            remedy "# Find the packages with dpkg -S \"\$(readlink -f \"\$(command -v NAME)\")\" for: ${found_dev[*]}. Look at what apt-get remove would take with them (dkms builds drivers for each new kernel), then remove them"
         elif [ "$OS_FAMILY" = "rhel" ]; then
-            remedy "dnf remove ${found_dev[*]}"
+            remedy "# Find the packages with rpm -qf \"\$(readlink -f \"\$(command -v NAME)\")\" for: ${found_dev[*]}. Look at what dnf remove would take with them (dkms builds drivers for each new kernel), then remove them"
         else
             remedy "# Remove compilers if not needed in production: ${found_dev[*]}"
         fi
