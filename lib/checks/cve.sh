@@ -93,7 +93,7 @@ _cve_report() {
         [ "$cvss" = "-" ] || f_cvss $cvss
         if [ "$level" = "FAIL" ]; then fail "$msg"; else warn "$msg"; fi
         # shellcheck disable=SC2059  # the format is ours, %s is the package
-        remedy "$(printf "$remedy_fmt" "$pkg")${fix:+  # fixed in $fix}"
+        remedy "$(printf "$remedy_fmt" "$(_q "$pkg")")${fix:+  # fixed in $fix}"
         _CVE_N=$((_CVE_N + 1))
     done < <(awk -F'\t' -v where="$where" -v in_image="$in_image" -v sevs=",${CVE_SEVERITY:-CRITICAL,HIGH}," \
                  -v unfixed="${CVE_IGNORE_UNFIXED:-true}" -v cutoff="$cutoff" -v newdays="${CVE_NEW_DAYS:-7}" '
@@ -306,6 +306,14 @@ _cve_scan_all() {
             *)       upg="# update the package %s" ;;
         esac
         _cve_report "host" "$upg  # OS package; otherwise update the app that ships it" < "$rows"
+        # trivy has no advisories for the packages of these (its documentation, "OS
+        # coverage"): no result is no proof
+        case "${OS_FAMILY:-}:${OS_ID:-} ${OS_VERSION:-} ${OS_PRETTY:-}" in
+            arch:*|*:fedora\ *|*:centos\ *Stream*|*:rhel\ 10*)
+                f_status error
+                info "trivy has no vulnerability data for the system packages of ${OS_PRETTY:-this distribution}: only other software was checked"
+                _CVE_N=-1 ;;
+        esac
         [ "$_CVE_N" -eq 0 ] && ok "No ${CVE_SEVERITY:-CRITICAL,HIGH} CVEs with a fix available on the host${_KEV_FILE:+, none actively exploited}"
     fi
 

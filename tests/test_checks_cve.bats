@@ -141,3 +141,15 @@ fix_first_findings() {
     ! grep -q "Reboot into" "$FINDINGS_FILE" || false
     rm -rf "$boot"
 }
+
+@test "run_cve_check() makes no promise for a distribution trivy has no data for" {
+    set +T   # bats traces functions: the RETURN trap would run after each of them
+    trivy() { :; }
+    _kev_load() { :; }
+    _cve_scan() { : > "$3"; }
+    OS_FAMILY=rhel OS_ID=fedora OS_VERSION=45 OS_PRETTY="Fedora Linux 45" run_cve_check > /dev/null 2>&1 || true
+    ! grep -q $'^OK\t.*CVEs with a fix' "$FINDINGS_FILE" || false
+    grep -q $'^INFO\t.*no vulnerability data' "$FINDINGS_FILE"
+    OS_FAMILY=rhel OS_ID=rocky OS_VERSION=9.5 OS_PRETTY="Rocky Linux 9.5" run_cve_check > /dev/null 2>&1 || true
+    grep -q $'^OK\t.*CVEs with a fix' "$FINDINGS_FILE"
+}
