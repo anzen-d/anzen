@@ -205,7 +205,14 @@ _oci_container_checks() {
         # One inspect for the rest: capabilities, namespaces, security options,
         # environment and published ports, one "key=value" per line
         local cfg line cap bad_caps="" warn_caps="" sec_env="" pubs="" hports=""
-        cfg=$("$rt" inspect "$cid" --format '{{range .HostConfig.CapAdd}}cap={{.}}{{println}}{{end}}pid={{.HostConfig.PidMode}}{{println}}ipc={{.HostConfig.IpcMode}}{{println}}{{range .HostConfig.SecurityOpt}}sec={{.}}{{println}}{{end}}{{range .Config.Env}}env={{.}}{{println}}{{end}}{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}port={{.HostIp}} {{$p}} {{.HostPort}}{{println}}{{end}}{{end}}' 2>/dev/null)
+        if ! cfg=$("$rt" inspect "$cid" --format '{{range .HostConfig.CapAdd}}cap={{.}}{{println}}{{end}}pid={{.HostConfig.PidMode}}{{println}}ipc={{.HostConfig.IpcMode}}{{println}}{{range .HostConfig.SecurityOpt}}sec={{.}}{{println}}{{end}}{{range .Config.Env}}env={{.}}{{println}}{{end}}{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}port={{.HostIp}} {{$p}} {{.HostPort}}{{println}}{{end}}{{end}}' 2>/dev/null); then
+            f_resource container "$cname"
+            f_status error
+            f_evidence command "$rt inspect $cname" "exit status not 0"
+            warn "[$rt] Could not check $cname: $rt inspect failed"
+            unknown=$((unknown+1))
+            continue
+        fi
         while IFS= read -r line; do
             case $line in
                 cap=*)
@@ -323,7 +330,7 @@ _oci_sshole_checks() {
     declare -F _ssh_sshole_check >/dev/null || source "$ANZEN_DIR/lib/checks/ssh.sh"
     while IFS=' ' read -r cid cname; do
         [ -z "$cid" ] && continue
-        "$rt" top "$cid" 2>/dev/null | grep -q 'sshd' || continue
+        grep -q 'sshd' < <("$rt" top "$cid" 2>/dev/null) || continue
         n=$((n + 1))
         _SSHOLE_RT=$rt _SSHOLE_CTR=$cid _ssh_sshole_check "$cname"
     done < <("$rt" ps --format '{{.ID}} {{.Names}}' 2>/dev/null)

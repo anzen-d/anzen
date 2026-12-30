@@ -112,3 +112,9 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
     grep -qF 'web mounts sensitive path: /var/run  [CIS 5.5]' "$FINDINGS_FILE"
     [ "$(grep -c 'mounts sensitive path' "$FINDINGS_FILE")" -eq 3 ]
 }
+
+@test "docker: settings that cannot be read are not an OK" {
+    NOCFG=1 _oci_container_checks docker >/dev/null
+    grep -q $'^WARN\t.*Could not check web: docker inspect failed' "$FINDINGS_FILE"
+    ! grep -q $'^OK\t' "$FINDINGS_FILE" || false
+}
