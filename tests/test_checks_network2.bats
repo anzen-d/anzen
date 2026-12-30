@@ -34,3 +34,10 @@ _run() { : > "$FINDINGS_FILE"; run_network2_check > /dev/null; }
     net_ipv4_tcp_syncookies=0; _run
     grep -q $'^FAIL\t.*SYN cookies not enabled' "$FINDINGS_FILE"
 }
+
+@test "network2: a service on all IPv6 addresses only is listening on all interfaces" {
+    ss() { echo header; printf 'LISTEN 0 1 %s *:* x\n' '[::]:9000' '[::]:80' 0.0.0.0:80; }
+    _run
+    grep -qF 'Service listening on all interfaces: [::]:9000' "$FINDINGS_FILE"
+    [ "$(grep -c 'listening on all interfaces: ' "$FINDINGS_FILE")" -eq 2 ]
+}

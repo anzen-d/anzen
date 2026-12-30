@@ -136,7 +136,10 @@ run_network2_check() {
         warn "Could not list the listening services: ss failed"
         return 0
     fi
-    open_all=$(awk 'NR>1 && ($4 ~ /^0\.0\.0\.0:/ || $4 ~ /^\*:/ || $4 ~ /^:::/) {print $4}' <<< "$listeners" | sort -u)
+    # "[::]:PORT" only when no IPv4 line says the same port already
+    open_all=$(awk 'NR>1 && ($4 ~ /^0\.0\.0\.0:/ || $4 ~ /^\*:/ || $4 ~ /^:::/) { print $4; p = $4; sub(/.*:/, "", p); v4[p] = 1 }
+                    NR>1 && $4 ~ /^\[::\]:/ { p = $4; sub(/.*:/, "", p); v6[p] = $4 }
+                    END { for (p in v6) if (!(p in v4)) print v6[p] }' <<< "$listeners" | sort -u)
     if [ -n "$open_all" ]; then
         while IFS= read -r addr; do
             f_resource port "${addr##*:}/tcp"
