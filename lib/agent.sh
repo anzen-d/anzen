@@ -222,6 +222,10 @@ agent_report_receive() {
     if [[ ! $date =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
         echo "ERROR: $name sent a report without a valid date" >&2; return 4
     fi
+    # A host whose clock is far ahead once would be refused until that day
+    if [[ $date > $(date -u -d "@$(($(date +%s) + 86400))" +%Y-%m-%dT%H:%M:%SZ) ]]; then
+        echo "ERROR: report from $name is dated in the future ($date), check its clock" >&2; return 4
+    fi
     # The date is inside the signed report: an old upload cannot be sent again
     last=$(cat "$st/approved/$id.last" 2>/dev/null)
     if [[ ! $date > $last ]]; then

@@ -96,7 +96,7 @@ _api() {
     [ "$(ls "$T"/hist/web1/*.json | wc -l)" -eq 1 ]
 
     # A newer report from a key nobody approved
-    sed 's/^  "date": .*/  "date": "2099-01-01T00:00:00Z",/' "$f" > "$T/new.json"
+    sed "s/^  \"date\": .*/  \"date\": \"$(date -u -d "@$(($(date +%s) + 3600))" +%Y-%m-%dT%H:%M:%SZ)\",/" "$f" > "$T/new.json"
     openssl ecparam -genkey -name prime256v1 -noout -out "$T/other.pem"
     [ "$(_post "$T/new.json" "$T/other.pem")" = 403 ]
 
@@ -110,6 +110,10 @@ _api() {
     sed 's|^  "findings": \[|&\n    <script>alert(1)</script>,|' "$T/new.json" > "$T/junk.json"
     [ "$(_post "$T/junk.json")" = 400 ]
     [ "$(ls "$T"/hist/web1/*.json | wc -l)" -eq 1 ]
+
+    # A clock that is far ahead once must not lock the host out until 2099
+    sed 's/^  "date": .*/  "date": "2099-01-01T00:00:00Z",/' "$f" > "$T/future.json"
+    [ "$(_post "$T/future.json")" = 400 ]
 
     # The untouched newer report is fine
     [ "$(_post "$T/new.json")" = 200 ]
