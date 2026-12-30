@@ -90,7 +90,7 @@ diff_baseline() {
     if [ -n "$new_fails" ]; then
         echo -e "${BOLD}${RED}  NEW FAILURES (regressions):${NC}"
         while IFS= read -r f; do
-            echo -e "  ${RED}+ $f${NC}"
+            printf '  %b+ %s%b\n' "$RED" "$f" "$NC"
         done <<< "$new_fails"
     fi
 
@@ -103,7 +103,7 @@ diff_baseline() {
     if [ -n "$resolved_fails" ]; then
         echo -e "${BOLD}${GREEN}  RESOLVED (fixed since baseline):${NC}"
         while IFS= read -r f; do
-            echo -e "  ${GREEN}- $f${NC}"
+            printf '  %b- %s%b\n' "$GREEN" "$f" "$NC"
         done <<< "$resolved_fails"
     fi
 

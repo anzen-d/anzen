@@ -65,7 +65,8 @@ declare -gA ACCEPTED_UNTIL=() ACCEPTED_REASON=()
 load_accepted() {
     local f=$1 id until reason
     [ -f "$f" ] || return 0
-    while read -r id until reason; do
+    # The last line may have no newline
+    while read -r id until reason || [ -n "$id" ]; do
         [[ -z "$id" || "$id" == \#* ]] && continue
         if ! [[ "$until" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
             echo "[WARN] $f: '$id' needs an expiry date (YYYY-MM-DD) — ignored" >&2
@@ -141,11 +142,19 @@ remedy() {
     }' "$FINDINGS_FILE" > "${FINDINGS_FILE}.tmp" && mv "${FINDINGS_FILE}.tmp" "$FINDINGS_FILE"
 }
 
-ok()   { echo -e "${GREEN}[ OK ]${NC} $1"; _record "OK"   "$1"; }
+# _say COLOUR LABEL TEXT — one line on the terminal. TEXT as it is: a file name
+# with "\033" or "\c" in it must not move the cursor or cut the line, and real
+# control characters become "?"
+_say() {
+    local t=$3 LC_ALL=C
+    printf '%b[%s]%b %s\n' "$1" "$2" "$NC" "${t//[$'\001'-$'\010'$'\013'-$'\037'$'\177']/?}"
+}
+
+ok()   { _say "$GREEN" " OK " "$1"; _record "OK"   "$1"; }
 
 # Accepted findings are recorded as INFO (no score penalty, kept in reports)
 _accepted_info() {
-    [ "${QUIET:-false}" = "true" ] || echo -e "${CYAN}[ACPT]${NC} ${_SHOWN:-$1} $_ACCEPT_NOTE"
+    [ "${QUIET:-false}" = "true" ] || _say "$CYAN" ACPT "${_SHOWN:-$1} $_ACCEPT_NOTE"
     # Without own evidence the v2 report uses the message, which has the note
     [ -z "${_F_EVIDENCE:-}" ] || f_evidence file anzen.accept "$_ACCEPT_NOTE"
     _record_as "INFO" "$1" "${_SHOWN:-$1} $_ACCEPT_NOTE" accepted
@@ -153,7 +162,7 @@ _accepted_info() {
 
 warn() {
     if _accepted "$1"; then _accepted_info "$1"; return; fi
-    echo -e "${YELLOW}[WARN]${NC} ${_SHOWN:-$1}$_ACCEPT_NOTE"
+    _say "$YELLOW" WARN "${_SHOWN:-$1}$_ACCEPT_NOTE"
     _record_as "WARN" "$1" "${_SHOWN:-$1}$_ACCEPT_NOTE"
 }
 fail() {
@@ -167,7 +176,7 @@ fail() {
             return
         fi
     done
-    echo -e "${RED}[FAIL]${NC} ${_SHOWN:-$_msg}$_ACCEPT_NOTE"
+    _say "$RED" FAIL "${_SHOWN:-$_msg}$_ACCEPT_NOTE"
     _record_as "FAIL" "$_msg" "${_SHOWN:-$_msg}$_ACCEPT_NOTE"
 }
 # _masked warn|fail MESSAGE SHOWN — for a message that holds a secret: print and
@@ -177,7 +186,7 @@ _masked() { local _SHOWN=$3; "$1" "$2"; }
 info() {
     _record "INFO" "$1"
     [ "${QUIET:-false}" = "true" ] && return
-    echo -e "${CYAN}[INFO]${NC} $1"
+    _say "$CYAN" INFO "$1"
 }
 
 section() {
