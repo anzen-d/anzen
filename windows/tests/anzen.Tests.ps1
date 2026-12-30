@@ -840,4 +840,20 @@ Describe 'Windows variants' {
             'Scheduled task \t-7 runs as SYSTEM from a user-writable file: /ops/open.exe',
             'Scheduled task \t-19 runs as SYSTEM from a user-writable file: /ops/open.exe')
     }
+    It 'checks Credential Guard by edition ID, and not on a domain controller' {
+        $script:role = 1
+        Mock Get-CimInstance { if ("$args $(Get-Variable ClassName -ValueOnly -ErrorAction SilentlyContinue)" -match 'ComputerSystem') { [pscustomobject]@{ DomainRole = $script:role } }
+            else { [pscustomobject]@{ SecurityServicesRunning = @(0); AvailableSecurityProperties = @(1, 2) } } }
+        Mock Get-OsInfo { @{ Name = 'Microsoft Windows 11 Entreprise'; Version = '10.0' } }
+        $script:edition = 'Enterprise'
+        Mock Get-RegValue { if ($Name -eq 'EditionID') { $script:edition } }
+        Invoke-CredentialProtectionCheck 6>$null
+        ($script:Findings | Where-Object message -like 'Credential Guard*').message | Should -Be 'Credential Guard not running'
+        Reset-Findings; $script:edition = 'Professional'
+        Invoke-CredentialProtectionCheck 6>$null
+        ($script:Findings | Where-Object message -like 'Credential Guard*').status | Should -Be 'not_applicable'
+        Reset-Findings; $script:edition = 'ServerStandard'; $script:role = 5
+        Invoke-CredentialProtectionCheck 6>$null
+        ($script:Findings | Where-Object message -like 'Credential Guard*').message | Should -Be 'Credential Guard is not recommended on a domain controller'
+    }
 }

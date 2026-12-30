@@ -685,10 +685,14 @@ function Invoke-CredentialProtectionCheck {
 
     $dg = Get-CimInstance -Namespace 'root\Microsoft\Windows\DeviceGuard' -ClassName Win32_DeviceGuard -ErrorAction SilentlyContinue
     if (-not $dg) { Info 'Credential Guard state unavailable' -Status error; return }
-    $caption = "$((Get-OsInfo).Name)"
+    $role = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty DomainRole -ErrorAction SilentlyContinue
+    # EditionID is the same in every language; the name is "Entreprise" on a French Windows
+    $edition = "$(Get-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' 'EditionID')"
+    if (-not $edition) { $edition = "$((Get-OsInfo).Name)" }
     if (@($dg.SecurityServicesRunning) -contains 1) { Ok 'Credential Guard running' }
     elseif (@($dg.AvailableSecurityProperties) -notcontains 1) { Info 'Credential Guard unavailable: no virtualization-based security support (hardware or VM)' -Status not_applicable }
-    elseif ($caption -notmatch 'Enterprise|Education|Server') { Info 'Credential Guard needs the Enterprise, Education or Server edition' -Status not_applicable }
+    elseif ($role -ge 4) { Info 'Credential Guard is not recommended on a domain controller' -Status not_applicable }
+    elseif ($edition -notmatch '(^|IoT|\s)(Enterprise|Education|Server)') { Info 'Credential Guard needs the Enterprise, Education or Server edition' -Status not_applicable }
     else { Warn 'Credential Guard not running' '# GPO: Computer Configuration > Administrative Templates > System > Device Guard > Turn On Virtualization Based Security (Credential Guard: Enabled with UEFI lock)' }
 }
 
