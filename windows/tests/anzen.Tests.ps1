@@ -711,3 +711,23 @@ Describe 'JSON v2 report' {
         [IO.File]::ReadAllLines($out)[5] | Should -BeExactly $line
     }
 }
+
+# Domain-joined, managed, non-English and server machines
+Describe 'Windows variants' {
+    BeforeAll {
+        foreach ($c in 'Get-CimInstance', 'Get-ScheduledTask', 'Get-Service', 'Get-LocalUser', 'Get-LocalGroupMember', 'Get-MpPreference', 'Get-MpComputerStatus', 'Get-BitLockerVolume',
+                       'Get-NetFirewallProfile', 'Get-NetFirewallRule', 'Get-NetFirewallPortFilter', 'Get-NetFirewallAddressFilter', 'Get-NetFirewallApplicationFilter') {
+            if (-not (Get-Command $c -ErrorAction SilentlyContinue)) { New-Item -Path "function:global:$c" -Value { } | Out-Null }
+        }
+    }
+    BeforeEach { Reset-Findings }
+    It 'reads the firewall profiles that apply, Group Policy included' {
+        Mock Get-NetFirewallProfile {
+            $gpo = "$args $(Get-Variable PolicyStore -ValueOnly -ErrorAction SilentlyContinue)" -match 'ActiveStore'
+            [pscustomobject]@{ Name = 'Domain'; Enabled = $(if ($gpo) { 'False' } else { 'True' }); DefaultInboundAction = 'Block' }
+        }
+        Invoke-FirewallCheck 6>$null
+        $script:Findings[0].message | Should -Be 'Firewall profile Domain disabled'
+        $script:Findings[0].level | Should -Be 'FAIL'
+    }
+}

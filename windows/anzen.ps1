@@ -421,12 +421,13 @@ function Invoke-DefenderCheck {
 
 function Invoke-FirewallCheck {
     Section 'Windows Firewall'
-    $profiles = Get-NetFirewallProfile -ErrorAction SilentlyContinue
+    # ActiveStore: what applies now, Group Policy included. The default store has only the local settings
+    $profiles = Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction SilentlyContinue
     if (-not $profiles) { Warn 'Firewall profiles unavailable (needs NetSecurity module)' -Status error; return }
     foreach ($p in $profiles) {
         Resource 'firewall_profile' $p.Name
         Evidence 'Get-NetFirewallProfile' "Enabled=$($p.Enabled) DefaultInboundAction=$($p.DefaultInboundAction)"
-        if (-not $p.Enabled) {
+        if ("$($p.Enabled)" -ne 'True') {
             Fail "Firewall profile $($p.Name) disabled" "Set-NetFirewallProfile -Profile $($p.Name) -Enabled True"
         } elseif ($p.DefaultInboundAction -eq 'Allow') {
             Fail "Firewall profile $($p.Name) allows inbound by default" "Set-NetFirewallProfile -Profile $($p.Name) -DefaultInboundAction Block"
