@@ -208,3 +208,14 @@ _custom() {
     run "${a[@]}" --baseline; [ "$status" -eq 1 ]
     grep -q '"message": "two"' "$OUT_DIR/anzen/reports/.baseline.json"
 }
+
+@test "--config=FILE is used instead of anzen.conf" {
+    cp -r "$ANZEN_DIR" "$OUT_DIR/anzen"
+    _custom site_x 'ok "from --config"'
+    mkdir "$OUT_DIR/cc2"; printf 'run_site_x_check() { section X; ok "from anzen.conf"; }\n' > "$OUT_DIR/cc2/site_x.sh"
+    printf 'CUSTOM_CHECKS_DIR=%s\n' "$OUT_DIR/cc2" > "$OUT_DIR/anzen/anzen.conf"; chmod 600 "$OUT_DIR/anzen/anzen.conf"
+    run "$OUT_DIR/anzen/anzen.sh" --config="$OUT_DIR/c.conf" --check=site_x
+    [[ "$output" == *"from --config"* ]]
+    run "$OUT_DIR/anzen/anzen.sh" --check=site_x
+    [[ "$output" == *"from anzen.conf"* ]]
+}
