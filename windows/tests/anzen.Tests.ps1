@@ -774,4 +774,10 @@ Describe 'Windows variants' {
         Invoke-RdpCheck 6>$null
         ($script:Findings | Where-Object level -eq 'OK').message | Should -Be 'Remote Desktop requires Network Level Authentication'
     }
+    It 'finds Windows LAPS that Intune configured' {
+        Mock Get-CimInstance { [pscustomobject]@{ PartOfDomain = $true } }
+        Mock Get-RegValue { if ($Path -eq 'HKLM:\SOFTWARE\Microsoft\Policies\LAPS' -and $Name -eq 'BackupDirectory') { 1 } }
+        Invoke-LapsCheck 6>$null
+        $script:Findings[0].message | Should -Be 'Windows LAPS backs up the local admin password to Entra ID'
+    }
 }

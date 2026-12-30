@@ -950,8 +950,9 @@ function Invoke-LapsCheck {
             -Status $(if ($cs) { 'not_applicable' } else { 'error' })
         return
     }
-    foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\LAPS',
-                   'HKLM:\SOFTWARE\Policies\Microsoft\Windows\LAPS',
+    # In the order Windows LAPS reads them: Intune (CSP), Group Policy, local
+    foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Policies\LAPS',
+                   'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\LAPS',
                    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\LAPS\Config') {
         $v = Get-RegValue $k 'BackupDirectory'
         if ($v -in 1, 2) { RegEvidence $k 'BackupDirectory' }
