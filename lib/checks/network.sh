@@ -121,7 +121,16 @@ run_network_check() {
 
     section "Open Ports & Services"
 
-    PUBLIC_COUNT=$(ss -tlnp 2>/dev/null | grep "LISTEN" | grep -vE "127\.|::1" | grep -c "." || true)
+    # An empty answer must not read as "no open ports"
+    local listening
+    if ! listening=$(ss -tlnp 2>/dev/null); then
+        f_status error
+        f_evidence command "ss -tlnp" "ss is missing or failed"
+        warn "Could not list the listening services: ss failed"
+        return 0
+    fi
+    listening=$(awk '$1 == "LISTEN" && $4 !~ /^(127\.|\[::1\]|\[::ffff:127\.)/ { print $4 }' <<< "$listening")
+    PUBLIC_COUNT=$(grep -c "." <<< "$listening" || true)
     if [ "$((10#$PUBLIC_COUNT))" -ge 30 ]; then
         f_evidence command "ss -tlnp" "$PUBLIC_COUNT listeners not on loopback"
         warn "Large number of public listening ports: $PUBLIC_COUNT"
@@ -149,11 +158,11 @@ run_network_check() {
 
     info "Public listening ports:"
     while read -r addr; do
+        [ -n "$addr" ] || continue
         port=$(echo "$addr" | rev | cut -d: -f1 | rev | tr -d '"]')
         name=$(_port_name "$port")
         [ -n "$name" ] && info "  :$port  ($name)" || info "  :$port"
-    done < <(ss -tlnp 2>/dev/null | grep "LISTEN" | grep -vE "127\.|::1\b" \
-             | awk '{print $4}' | sort -t: -k2 -n | uniq)
+    done < <(sort -t: -k2 -n <<< "$listening" | uniq)
 
     if _svc_public_tcp 111; then
         f_resource port "111/tcp"

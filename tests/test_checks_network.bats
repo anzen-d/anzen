@@ -109,3 +109,18 @@ table inet f2b-table {
     run_network_check > /dev/null
     grep -q "^OK	.*iptables INPUT has 1 rules" "$FINDINGS_FILE"
 }
+
+@test "network: without ss the open ports are not checked, and that is said" {
+    ss() { return 127; }; findmnt() { :; }
+    run_network_check > /dev/null
+    grep -q "^WARN	.*Could not list the listening services: ss failed" "$FINDINGS_FILE"
+    ! grep -q "Public listening ports: 0" "$FINDINGS_FILE" || false
+}
+
+@test "network: only loopback addresses are left out of the public listeners" {
+    ss() { echo 'State Recv-Q Send-Q Local Peer'
+           printf 'LISTEN 0 1 %s *:*\n' '127.0.0.53%lo:53' '[::1]:631' '[::ffff:127.0.0.1]:9300' '[2001:db8::1]:443' 192.0.127.5:80; }
+    findmnt() { :; }
+    run run_network_check
+    grep -q "Public listening ports: 2" "$FINDINGS_FILE"
+}
