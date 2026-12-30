@@ -344,3 +344,32 @@ _conf() {
 }
 
 # ── system ───────────────────────────────────────────────────────────────────
+
+@test "system: only Debian has a marker file for a reboot" {
+    export ANZEN_BOOT_DIR="$T/boot" OFFLINE=true; mkdir "$T/boot"
+    OS_FAMILY=rhel _run system; _hasnt '	No reboot required'; _hasnt 'Running kernel is current'
+    touch "$T/boot/vmlinuz-99.0.0-1.el9.x86_64" "$T/boot/vmlinuz-0-rescue-0123"
+    OS_FAMILY=rhel _run system; _has '^WARN	[^	]*	Running kernel .* reboot needed'
+}
+
+@test "system: Arch and Alpine compare the module directories" {
+    export ANZEN_MODULES_DIR="$T/mod" OFFLINE=true; mkdir -p "$T/mod/$(uname -r)" "$T/mod/99.0-arch1"
+    OS_FAMILY=arch _run system; _has '^OK	[^	]*	Running kernel is current'
+    : > "$FINDINGS_FILE"; rmdir "$T/mod/$(uname -r)"
+    OS_FAMILY=alpine _run system; _has '^WARN	[^	]*	Running kernel .* reboot needed'
+}
+
+@test "system: disks are read from df -P, with spaces in the names" {
+    # shellcheck disable=SC2329
+    df() {
+        [ "$1" = -hP ] || return 1   # BusyBox: unrecognized option --output
+        printf '%s\n' 'Filesystem Size Used Available Capacity Mounted on' '/dev/sda1  9.8G  9.5G 0 97% /' \
+            '//nas.example/my share 1.0T 100G 900G 10% /mnt/my share' 'tmpfs 1G 1G 0 100% /run'
+    }
+    OFFLINE=true _run system
+    _has '^FAIL	[^	]*	Disk /: 97% used \(9.5G / 9.8G\)'
+    _has '^OK	[^	]*	Disk /mnt/my: 10% used \(100G / 1.0T\)'
+    _hasnt 'Disk /run'
+}
+
+# ── packages, CVEs, secrets ──────────────────────────────────────────────────
