@@ -196,6 +196,29 @@ ALL_MODULES=(system inventory users ssh network network2 packages files secrets
 # ── Shared utilities (defines _safe_source_config) ───────────────────────────
 source "$ANZEN_DIR/lib/utils.sh"
 
+# ── Report paths ──────────────────────────────────────────────────────────────
+# Count enabled formats so --output= can be split across several of them
+_n_formats=0
+for _f in $GENERATE_HTML $GENERATE_TXT $GENERATE_JSON $GENERATE_JSON_V2 $GENERATE_SARIF $GENERATE_CSV; do
+    $_f && _n_formats=$((_n_formats + 1))
+done
+
+# _report_path EXT — OUTPUT_FILE as-is for a single format, OUTPUT_FILE with
+# its extension swapped for EXT when several are enabled, else the default
+_report_path() {
+    local ext=$1
+    if [ -z "$OUTPUT_FILE" ]; then
+        echo "$REPORT_DIR/anzen_${TIMESTAMP}.$ext"
+    elif [ "$_n_formats" -le 1 ]; then
+        echo "$OUTPUT_FILE"
+    else
+        local base=$OUTPUT_FILE
+        [[ "$(basename "$base")" == *.* ]] && base="${base%.*}"
+        [[ "$base" == *.sarif ]] && base="${base%.sarif}"
+        echo "$base.$ext"
+    fi
+}
+
 # ── Remote pentest mode ───────────────────────────────────────────────────────
 # Runs only pentest_external from a remote SSH host — true internet perspective.
 if [ -n "$PENTEST_REMOTE_HOST" ]; then
@@ -208,17 +231,36 @@ if [ -n "$PENTEST_REMOTE_HOST" ]; then
     if [[ ! "$RPEN_TMPDIR" =~ ^/tmp/anzen\.[a-zA-Z0-9]+$ ]]; then
         echo "ERROR: could not create temp dir on $PENTEST_REMOTE_HOST" >&2; exit 1
     fi
-    tar -czf - -C "$ANZEN_DIR" . | ssh "$PENTEST_REMOTE_HOST" "tar -xzf - -C $RPEN_TMPDIR"
+    # anzen.conf holds tokens and reports/ the findings of this host: they stay here
+    tar -czf - -C "$ANZEN_DIR" --exclude=./reports --exclude=./anzen.conf --exclude=./.git . \
+        | ssh "$PENTEST_REMOTE_HOST" "umask 077 && tar -xzof - -C $RPEN_TMPDIR" || {
+        echo "ERROR: could not copy anzen to $PENTEST_REMOTE_HOST" >&2
+        ssh "$PENTEST_REMOTE_HOST" "rm -rf $RPEN_TMPDIR"; exit 1; }
     # Build args: only pentest_external + target, strip remote-pentest flag
     RPEN_ARGS=("--check=pentest_external" "--target=${PENTEST_TARGET}")
-    [ -n "$OUTPUT_FILE" ] && RPEN_ARGS+=("--output=$OUTPUT_FILE")
-    $GENERATE_HTML  && RPEN_ARGS+=("--html")
-    $GENERATE_JSON  && RPEN_ARGS+=("--json")
-    $GENERATE_TXT   && RPEN_ARGS+=("--txt")
+    RPEN_FORMATS=()
+    $GENERATE_HTML  && RPEN_FORMATS+=(html)
+    $GENERATE_JSON  && RPEN_FORMATS+=(json)
+    $GENERATE_TXT   && RPEN_FORMATS+=(txt)
+    # Written over there, fetched below: the remote directory is removed. With a
+    # second format the remote side always names the files out.<format>
+    for _f in "${RPEN_FORMATS[@]}"; do RPEN_ARGS+=("--$_f"); done
+    [ "${#RPEN_FORMATS[@]}" -eq 1 ] && RPEN_ARGS+=(--csv)
+    [ "${#RPEN_FORMATS[@]}" -gt 0 ] && RPEN_ARGS+=("--output=$RPEN_TMPDIR/out.x")
     $QUIET          && RPEN_ARGS+=("--quiet")
     echo "Running pentest from $PENTEST_REMOTE_HOST → ${PENTEST_TARGET##*@} ..."
     ssh "$PENTEST_REMOTE_HOST" "bash $RPEN_TMPDIR/anzen.sh $(printf '%q ' "${RPEN_ARGS[@]}")"
     RPEN_RC=$?
+    mkdir -p "$REPORT_DIR" 2>/dev/null
+    _n_formats=${#RPEN_FORMATS[@]}
+    for _f in "${RPEN_FORMATS[@]}"; do
+        _dest=$(_report_path "$_f")
+        if ssh "$PENTEST_REMOTE_HOST" "cat $RPEN_TMPDIR/out.$_f" > "$_dest" && [ -s "$_dest" ]; then
+            echo "Report: $_dest"
+        else
+            echo "ERROR: no $_f report from $PENTEST_REMOTE_HOST in $_dest" >&2; RPEN_RC=1
+        fi
+    done
     ssh "$PENTEST_REMOTE_HOST" "rm -rf $RPEN_TMPDIR"
     exit "$RPEN_RC"
 fi
@@ -226,12 +268,13 @@ fi
 # ── Schedule mode ─────────────────────────────────────────────────────────────
 if [ -n "$SCHEDULE" ]; then
     SCHED_FREQ="${SCHEDULE%%:*}"
-    SCHED_TIME="${SCHEDULE#*:}"
-    if [[ "$SCHED_TIME" != "$SCHED_FREQ" ]] && [[ "$SCHED_TIME" =~ ^([0-9]{1,2}):([0-9]{2})$ ]]; then
+    if [ "$SCHEDULE" = "$SCHED_FREQ" ]; then
+        CRON_HOUR=6; CRON_MIN=0
+    elif [[ "${SCHEDULE#*:}" =~ ^([01]?[0-9]|2[0-3]):([0-5][0-9])$ ]]; then
         CRON_HOUR="${BASH_REMATCH[1]}"
         CRON_MIN="${BASH_REMATCH[2]}"
     else
-        CRON_HOUR=6; CRON_MIN=0
+        SCHED_FREQ=invalid
     fi
     case "$SCHED_FREQ" in
         daily)   CRON_TIME="$CRON_MIN $CRON_HOUR * * *" ;;
@@ -244,16 +287,28 @@ if [ -n "$SCHEDULE" ]; then
     [ -n "$HISTORY_ARG" ] && _cfg+=" --history=$(printf '%q' "$(realpath -m "$HISTORY_ARG")")"
     $PARALLEL && _cfg+=" --parallel"
     [ -n "$REMOTE_HOST" ] && _cfg+=" --remote=$(printf '%q' "$REMOTE_HOST")"
+    # What else was asked for: --offline above all, without it the job uses the network
+    for arg in "$@"; do
+        case $arg in
+            --offline|--strict|--html|--json-v2|--sarif|--csv|--check=*|--target=*|--wan|--resolve-to=*)
+                _cfg+=" $(printf '%q' "$arg")" ;;
+        esac
+    done
+    # cron ends the command at a bare %
+    _cfg=${_cfg//%/\\%}
     # One entry per target set: the local audit and each fleet keep their own line
     _mark="# anzen:${REMOTE_HOST:-local}"
     CRON_CMD="$CRON_TIME $ANZEN_DIR/anzen.sh --quiet --txt --json$_cfg 2>&1 | logger -t anzen $_mark"
     # Replace the entry with the same marker; for the local audit also drop a
     # legacy entry from before markers existed (anzen.sh, no "# anzen:" tag)
-    ( crontab -l 2>/dev/null | awk -v mark="$_mark" -v is_local="${REMOTE_HOST:+0}" '
-          index($0, mark) { next }
+    if ! ( crontab -l 2>/dev/null | awk -v mark="$_mark" -v is_local="${REMOTE_HOST:+0}" '
+          # At the end only: "web1" must not remove the entry of "web1,web2"
+          substr($0, length($0) - length(mark) + 1) == mark { next }
           is_local != "0" && /anzen\.sh/ && !/# anzen:/ { next }
           { print }'
-      echo "$CRON_CMD" ) | crontab -
+      echo "$CRON_CMD" ) | crontab -; then
+        echo "ERROR: crontab did not take the entry, nothing is scheduled: $CRON_CMD" >&2; exit 1
+    fi
     echo "Scheduled ($SCHEDULE): $CRON_CMD"
     exit 0
 fi
@@ -275,13 +330,18 @@ if [ "$AGENT_MODE" != op ] && [ -z "$EXPLAIN" ] && [ "$EUID" -ne 0 ] && ! sudo -
 fi
 
 # ── Findings temp file ────────────────────────────────────────────────────────
-FINDINGS_FILE=$(umask 077; mktemp /tmp/anzen_findings.XXXXXX)
+# In a directory of its own: the files next to it (.tmp, .times, .meta, .run)
+# have fixed names, and in /tmp another user could put a link there first
+RUN_DIR=$(umask 077; mktemp -d /tmp/anzen_findings.XXXXXX) || {
+    echo "ERROR: could not create a temporary directory in /tmp" >&2; exit 1; }
+trap 'rm -rf "$RUN_DIR"' EXIT
+FINDINGS_FILE="$RUN_DIR/findings"
 # Per-module run time, "MODULE<TAB>SECONDS" (summary and JSON report)
 TIMES_FILE="${FINDINGS_FILE}.times"
-export FINDINGS_FILE TIMES_FILE
-trap 'rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "${FINDINGS_FILE}.meta" "${FINDINGS_FILE}.run" "$TIMES_FILE"' EXIT
-# Details for the v2 report: owner only, and never through an existing link
-( umask 077; set -C; : > "${FINDINGS_FILE}.meta"; : > "${FINDINGS_FILE}.run" ) || exit 1
+# Removed when a finding could not be written: that also works on a full disk
+FINDINGS_COMPLETE="$RUN_DIR/complete"
+export FINDINGS_FILE TIMES_FILE FINDINGS_COMPLETE
+( umask 077; : > "$FINDINGS_FILE"; : > "${FINDINGS_FILE}.meta"; : > "${FINDINGS_FILE}.run"; : > "$FINDINGS_COMPLETE" ) || exit 1
 
 # ── Load libraries ────────────────────────────────────────────────────────────
 source "$ANZEN_DIR/lib/os_detect.sh"
@@ -373,6 +433,8 @@ if [ -n "$REMOTE_HOST" ]; then
         case $arg in
             --check=*|--parallel|-p|--strict|--quiet|-q|--no-color|--offline|--target=*|--wan|--resolve-to=*)
                 _fleet_args+=("$arg") ;;
+            --baseline|--diff|--remediate|--ansible|--debug)
+                echo "[WARN] $arg does not work with --remote, run it on the host itself" >&2 ;;
         esac
     done
     run_fleet "$REMOTE_HOST" "${_fleet_args[@]}"
@@ -456,6 +518,9 @@ for _c in "${CHECKS[@]}"; do
     echo "Unknown module: $_c  (valid: ${ALL_MODULES[*]})" >&2
     exit 1
 done
+for _c in "${CHECKS[@]}"; do
+    [[ " ${EXCLUDE_CHECKS:-} " == *" $_c "* ]] && echo "[WARN] Module $_c not run, it is in EXCLUDE_CHECKS" >&2
+done
 unset _c
 
 # ── Banner ────────────────────────────────────────────────────────────────────
@@ -495,8 +560,8 @@ _run_module() {
 
 # ── Run checks ────────────────────────────────────────────────────────────────
 if $PARALLEL; then
-    PARALLEL_DIR=$(umask 077; mktemp -d /tmp/anzen_parallel.XXXXXX)
-    trap 'rm -rf "$PARALLEL_DIR" "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "${FINDINGS_FILE}.meta" "${FINDINGS_FILE}.run" "$TIMES_FILE"' EXIT
+    PARALLEL_DIR="$RUN_DIR/parallel"
+    mkdir "$PARALLEL_DIR" || exit 1
 
     for mod in "${ALL_MODULES[@]}"; do
         _should_run "$mod" || continue
@@ -513,12 +578,14 @@ if $PARALLEL; then
     for mod in "${ALL_MODULES[@]}"; do
         [ -f "$PARALLEL_DIR/${mod}.out" ] && cat "$PARALLEL_DIR/${mod}.out"
         # shellcheck disable=SC2031
-        [ -f "$PARALLEL_DIR/${mod}.findings" ] && cat "$PARALLEL_DIR/${mod}.findings" >> "$FINDINGS_FILE"
+        [ ! -f "$PARALLEL_DIR/${mod}.findings" ] || cat "$PARALLEL_DIR/${mod}.findings" >> "$FINDINGS_FILE" || rm -f "$FINDINGS_COMPLETE"
         # shellcheck disable=SC2031
         [ -f "$PARALLEL_DIR/${mod}.findings.meta" ] && cat "$PARALLEL_DIR/${mod}.findings.meta" >> "${FINDINGS_FILE}.meta"
         # shellcheck disable=SC2031
         [ -f "$PARALLEL_DIR/${mod}.findings.run" ] && cat "$PARALLEL_DIR/${mod}.findings.run" >> "${FINDINGS_FILE}.run"
     done
+    # Set in the subshell of the system module: the report headers need it
+    ANZEN_PUBLIC_IP=$(sed -n 's/^INFO\t[^\t]*\tPublic IP:  \([^\t]*\)\t.*/\1/p' "$FINDINGS_FILE" | head -1)
 else
     for mod in "${ALL_MODULES[@]}"; do
         _run_module "$mod"
@@ -537,6 +604,15 @@ fi
     for mod in "${UNLOADED_MODULES[@]}"; do printf 'failed\t%s\n' "$mod"; done
 } >> "${FINDINGS_FILE}.run"
 
+# No score, history or heartbeat from a part of the findings
+if [ ! -e "$FINDINGS_COMPLETE" ]; then
+    echo "ERROR: findings were lost, /tmp is full or not writable. No report from this run" >&2
+    exit 1
+fi
+_dead=$(sed -n 's/^failed\t//p' "${FINDINGS_FILE}.run" | paste -sd' ' -)
+[ -z "$_dead" ] || echo "[WARN] Modules that did not run to the end, their findings are missing: $_dead" >&2
+unset _dead
+
 # ── Summary ───────────────────────────────────────────────────────────────────
 print_summary
 
@@ -550,7 +626,8 @@ elif [ -n "${HISTORY_DIR:-}" ]; then
     _prev=$(history_latest "$HISTORY_DIR")
     [ -n "$_prev" ] && NEW_FAILS=$(history_new_fails "$_prev")
     unset _prev
-    _hf=$(history_save "$HISTORY_DIR") && echo -e "${BOLD}${CYAN}  History   : $_hf${NC}"
+    if _hf=$(history_save "$HISTORY_DIR"); then echo -e "${BOLD}${CYAN}  History   : $_hf${NC}"
+    else echo "[WARN] This run was not saved to $HISTORY_DIR" >&2; fi
     unset _hf
     if [ -n "${DASHBOARD_FILE:-}" ]; then
         generate_dashboard "$HISTORY_DIR" "$DASHBOARD_FILE" && \
@@ -575,49 +652,36 @@ if ! $PARTIAL_RUN && [ "$OFFLINE" != true ] && agent_enrolled; then
     unset _pj _pu
 fi
 
-mkdir -p "$REPORT_DIR"
+mkdir -p "$REPORT_DIR" 2>/dev/null
 
-# Count enabled formats so --output= can be split across several of them
-_n_formats=0
-for _f in $GENERATE_HTML $GENERATE_TXT $GENERATE_JSON $GENERATE_JSON_V2 $GENERATE_SARIF $GENERATE_CSV; do
-    $_f && _n_formats=$((_n_formats + 1))
-done
-
-# _report_path EXT — OUTPUT_FILE as-is for a single format, OUTPUT_FILE with
-# its extension swapped for EXT when several are enabled, else the default
-_report_path() {
-    local ext=$1
-    if [ -z "$OUTPUT_FILE" ]; then
-        echo "$REPORT_DIR/anzen_${TIMESTAMP}.$ext"
-    elif [ "$_n_formats" -le 1 ]; then
-        echo "$OUTPUT_FILE"
+# _report LABEL FILE COMMAND [ARG...] — write one report, say where it is or that it failed
+REPORT_LOST=false
+_report() {
+    local label=$1 file=$2; shift 2
+    if "$@" "$file"; then
+        printf '%b  %-10s: %s%b\n' "$BOLD$CYAN" "$label" "$file" "$NC"
     else
-        local base=$OUTPUT_FILE
-        [[ "$(basename "$base")" == *.* ]] && base="${base%.*}"
-        [[ "$base" == *.sarif ]] && base="${base%.sarif}"
-        echo "$base.$ext"
+        echo "ERROR: could not write the $label report to $file" >&2
+        REPORT_LOST=true
     fi
 }
 
 # ── HTML ──────────────────────────────────────────────────────────────────────
 if $GENERATE_HTML; then
     HTML_FILE=$(_report_path html)
-    generate_html_report "$HTML_FILE"
-    echo -e "${BOLD}${CYAN}  HTML      : $HTML_FILE${NC}"
+    _report HTML "$HTML_FILE" generate_html_report
 fi
 
 # ── Text ──────────────────────────────────────────────────────────────────────
 if $GENERATE_TXT; then
     TXT_FILE=$(_report_path txt)
-    generate_txt_report "$TXT_FILE"
-    echo -e "${BOLD}${CYAN}  Text      : $TXT_FILE${NC}"
+    _report Text "$TXT_FILE" generate_txt_report
 fi
 
 # ── JSON ──────────────────────────────────────────────────────────────────────
 if $GENERATE_JSON; then
     JSON_FILE=$(_report_path json)
-    generate_json_report "$JSON_FILE"
-    echo -e "${BOLD}${CYAN}  JSON      : $JSON_FILE${NC}"
+    _report JSON "$JSON_FILE" generate_json_report
 fi
 
 # ── JSON v2 ───────────────────────────────────────────────────────────────────
@@ -625,45 +689,50 @@ if $GENERATE_JSON_V2; then
     # Not anzen_*.json: --explain and the TUI read those as v1 reports
     JSON_V2_FILE="$REPORT_DIR/anzen-v2_${TIMESTAMP}.json"
     [ -n "$OUTPUT_FILE" ] && JSON_V2_FILE=$(_report_path v2.json)
-    generate_json_v2_report "$JSON_V2_FILE"
-    echo -e "${BOLD}${CYAN}  JSON v2   : $JSON_V2_FILE${NC}"
+    _report "JSON v2" "$JSON_V2_FILE" generate_json_v2_report
 fi
 
 # ── SARIF ─────────────────────────────────────────────────────────────────────
 if $GENERATE_SARIF; then
     SARIF_FILE=$(_report_path sarif.json)
-    generate_sarif_report "$SARIF_FILE"
-    echo -e "${BOLD}${CYAN}  SARIF     : $SARIF_FILE${NC}"
+    _report SARIF "$SARIF_FILE" generate_sarif_report
 fi
 
 # ── CSV ───────────────────────────────────────────────────────────────────────
 if $GENERATE_CSV; then
     CSV_FILE=$(_report_path csv)
-    generate_csv_report "$CSV_FILE"
-    echo -e "${BOLD}${CYAN}  CSV       : $CSV_FILE${NC}"
+    _report CSV "$CSV_FILE" generate_csv_report
 fi
 
 # ── Remediate ─────────────────────────────────────────────────────────────────
 if $GENERATE_REMEDIATE; then
     REMEDIATE_FILE="$REPORT_DIR/remediate_${TIMESTAMP}.sh"
-    REMEDY_COUNT=$(generate_remediate_script "$REMEDIATE_FILE")
-    echo -e "${BOLD}${CYAN}  Remediate : $REMEDIATE_FILE ($REMEDY_COUNT commands)${NC}"
+    if REMEDY_COUNT=$(generate_remediate_script "$REMEDIATE_FILE"); then
+        echo -e "${BOLD}${CYAN}  Remediate : $REMEDIATE_FILE ($REMEDY_COUNT commands)${NC}"
+    else
+        echo "ERROR: could not write $REMEDIATE_FILE" >&2; REPORT_LOST=true
+    fi
 fi
 if $GENERATE_ANSIBLE; then
     PLAYBOOK_FILE="$REPORT_DIR/remediate_${TIMESTAMP}.yml"
-    REMEDY_COUNT=$(generate_ansible_playbook "$PLAYBOOK_FILE")
-    echo -e "${BOLD}${CYAN}  Ansible   : $PLAYBOOK_FILE ($REMEDY_COUNT findings)${NC}"
+    if REMEDY_COUNT=$(generate_ansible_playbook "$PLAYBOOK_FILE"); then
+        echo -e "${BOLD}${CYAN}  Ansible   : $PLAYBOOK_FILE ($REMEDY_COUNT findings)${NC}"
+    else
+        echo "ERROR: could not write $PLAYBOOK_FILE" >&2; REPORT_LOST=true
+    fi
+fi
+
+# ── Diff ──────────────────────────────────────────────────────────────────────
+# Before --baseline, which replaces what it compares with. Both options without
+# a baseline yet: nothing to compare, this run becomes the first one
+DIFF_EXIT=0
+if $DIFF && { ! $BASELINE || [ -f "$BASELINE_FILE" ]; }; then
+    diff_baseline || DIFF_EXIT=1
 fi
 
 # ── Baseline ──────────────────────────────────────────────────────────────────
 if $BASELINE; then
-    save_baseline
-fi
-
-# ── Diff ──────────────────────────────────────────────────────────────────────
-DIFF_EXIT=0
-if $DIFF; then
-    diff_baseline || DIFF_EXIT=1
+    save_baseline || REPORT_LOST=true
 fi
 
 echo ""
@@ -672,7 +741,9 @@ echo ""
 # shellcheck disable=SC2031
 FAIL_COUNT=$(grep -c "^FAIL	" "$FINDINGS_FILE" 2>/dev/null) || FAIL_COUNT=0
 WARN_COUNT=$(grep -c "^WARN	" "$FINDINGS_FILE" 2>/dev/null) || WARN_COUNT=0
+$REPORT_LOST && exit 1
+# First: a regression is a new FAIL, so the FAIL rule would always hide it
+[ "$DIFF_EXIT" -gt 0 ] && exit 2
 [ "$((10#${FAIL_COUNT:-0}))" -gt 0 ] && exit 1
 [ "$STRICT" = "true" ] && [ "$((10#${WARN_COUNT:-0}))" -gt 0 ] && exit 1
-[ "$DIFF_EXIT" -gt 0 ] && exit 2
 exit 0

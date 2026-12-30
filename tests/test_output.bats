@@ -265,3 +265,19 @@ teardown() {
     fail "next finding"
     grep -q $'^FAIL\t.*next finding' "$FINDINGS_FILE"
 }
+
+@test "a backslash or control character from the system does not reach the terminal as a code" {
+    section "Files"
+    run fail 'file /tmp/x\c\033[2K'"$(printf 'y\033[1mz\177')é"
+    [ "$output" = '[FAIL] file /tmp/x\c\033[2Ky?[1mz?é' ]
+    run warn "two"; [ "$output" = "[WARN] two" ]
+    run ok "three"; [ "$output" = "[ OK ] three" ]
+}
+
+@test "the last line of anzen.accept counts without a newline" {
+    section "SSH"
+    printf '%s 2099-01-01 fine' "$(_finding_id SSH 'x y')" > "$BATS_TEST_TMPDIR/acc"
+    load_accepted "$BATS_TEST_TMPDIR/acc"
+    warn "x y" >/dev/null
+    grep -q '^INFO	' "$FINDINGS_FILE"
+}

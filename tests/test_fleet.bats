@@ -265,6 +265,16 @@ PY
     ls "$T"/anzen/reports/anzen_web_*-1.html
 }
 
+@test "fleet: two hosts with exactly one hostname keep two histories" {
+    v2_setup
+    echo web > "$T/a1.name"; echo web > "$T/b1.name"
+    run "$T/anzen/anzen.sh" --config="$T/c.conf" --history="$T/hist" --check=kernel --quiet --no-color --remote=a1,b1
+    [[ $output == *"[WARN] b1: another host reported the same hostname, its name in history and alerts is b1"* ]]
+    grep -q '^  "hostname": "web",' "$T"/hist/web/*.json
+    grep -q '^  "hostname": "b1",' "$T"/hist/b1/*.json
+    [ "$(ls "$T"/hist/*/*.json | wc -l)" -eq 2 ]
+}
+
 @test "fleet: a host that hangs is stopped, the next one still runs" {
     v2_setup
     cat > "$T/sshhang" <<SH
@@ -274,13 +284,38 @@ if [[ "\$*" == *" hang mktemp"* ]]; then "$T/sshv2" "\$@" | tee "$T/tmpdir"; exi
 exec "$T/sshv2" "\$@"
 SH
     chmod +x "$T/sshhang"
-    echo FLEET_HOST_TIMEOUT=25 >> "$T/c.conf"
+    echo FLEET_HOST_TIMEOUT=60 >> "$T/c.conf"
     ANZEN_SSH="$T/sshhang" run "$T/anzen/anzen.sh" --config="$T/c.conf" --history="$T/hist" --check=kernel --quiet --no-color --remote=hang,good
     [ "$status" -eq 255 ]
-    [[ $output == *"[WARN] hang: stopped after 25 seconds (FLEET_HOST_TIMEOUT)"* ]]
+    [[ $output == *"[WARN] hang: stopped after 60 seconds (FLEET_HOST_TIMEOUT)"* ]]
     [ ! -d "$T/hist/hang" ]
     ls "$T"/hist/good/*.json
     [ -s "$T/tmpdir" ] && [ ! -e "$(cat "$T/tmpdir")" ]
+}
+
+@test "fleet: after the timeout the audit also ends on the host" {
+    v2_setup
+    mkdir "$T/bin.slow"
+    printf '#!/bin/bash\necho $$ >> "%s"\nexec sleep 200\n' "$T/slow.pid" > "$T/bin.slow/sysctl"; chmod +x "$T/bin.slow/sysctl"
+    echo FLEET_HOST_TIMEOUT=60 >> "$T/c.conf"
+    run "$T/anzen/anzen.sh" --config="$T/c.conf" --check=kernel --quiet --no-color --remote=slow
+    [ "$status" -eq 255 ]
+    [ -s "$T/slow.pid" ]
+    local i p; p=$(head -1 "$T/slow.pid")
+    for i in $(seq 15); do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+    ! kill -0 "$p" 2>/dev/null || { kill "$p"; false; }
+}
+
+@test "fleet: --output= in a directory with a dot, a hostname with a backslash, options that do not work" {
+    v2_setup
+    mkdir "$T/a.d"; echo 'x\\e[2J' > "$T/esc.name"
+    run "$T/anzen/anzen.sh" --config="$T/c.conf" --history="$T/hist" --check=kernel --quiet --no-color --remote=esc --json --txt --output="$T/a.d/out" --diff
+    [ -s "$T/a.d/out.json" ] && [ -s "$T/a.d/out.txt" ]
+    ls "$T"/hist/esc/*.json
+    [[ $output == *"[WARN] --diff does not work with --remote"* ]]
+    run "$T/anzen/anzen.sh" --config="$T/c.conf" --check=kernel --quiet --no-color --remote=esc --json --output="$T/no/such.json"
+    [ "$status" -ge 1 ]
+    [[ $output == *"ERROR: esc: could not write the json report to $T/no/such.json"* ]]
 }
 
 @test "fleet: a v1 report over the limit or cut short is not saved" {

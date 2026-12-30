@@ -13,10 +13,29 @@ _history_host_dir() {
     echo "$1/${host%%.*}"
 }
 
-# history_latest DIR [HOST] — newest history file for the host, empty if none
+_history_hostname() { sed -n '/^  "hostname": "/{s/^  "hostname": "\(.*\)",\{0,1\}$/\1/p;q;}' "$1"; }
+
+# _history_files DIR [HOST] — history files of this host only, newest first. Hosts
+# with one short name share a directory: web.example.com does not get the files
+# of web.example.net
+_history_files() {
+    local d f n host=${2:-$(_hostname)}
+    d=$(_history_host_dir "$1" "$host")
+    ls -1 "$d"/*.json 2>/dev/null | sort -r | while IFS= read -r f; do
+        n=$(_history_hostname "$f")
+        [ -n "$n" ] && [ "$n" != "$host" ] && continue
+        printf '%s\n' "$f" || break
+    done
+}
+
+# history_latest DIR [HOST] — newest history file for the host, empty if none.
+# A host with no run of its own continues the runs under its bare short name
+# (from before its domain was known)
 history_latest() {
-    local d; d=$(_history_host_dir "$1" "${2:-}")
-    ls -1 "$d"/*.json 2>/dev/null | sort | tail -1
+    local f="" host=${2:-$(_hostname)}
+    IFS= read -r f < <(_history_files "$1" "$host" 2>/dev/null)
+    [ -n "$f" ] || IFS= read -r f < <(_history_files "$1" "${host%%.*}" 2>/dev/null)
+    [ -z "$f" ] || printf '%s\n' "$f"
 }
 
 # _history_fail_entries FILE — "ID<TAB>MESSAGE" for each FAIL in a JSON report
@@ -55,19 +74,20 @@ history_store() {
     base="$d/$(date -u +%Y%m%dT%H%M%SZ)"; out="$base.json"
     # Two runs in the same second must not overwrite each other
     while [ -e "$out" ]; do out="$base-$n.json"; n=$((n + 1)); done
-    cp "$3" "$out" && chmod 600 "$out" || return 1
+    # Under another name first: a run cut short must not be the newest one
+    ( umask 077; cp "$3" "$out.tmp" ) && chmod 600 "$out.tmp" && mv "$out.tmp" "$out" || { rm -f "$out.tmp"; return 1; }
 
     # HISTORY_KEEP=0 keeps everything ("head -n -0" would list every run)
     local keep="${HISTORY_KEEP:-52}"
     [ "$keep" -gt 0 ] 2>/dev/null && \
-        ls -1 "$d"/*.json 2>/dev/null | sort | head -n "-$keep" | xargs -r rm -f --
+        _history_files "$1" "$2" | tail -n "+$((10#$keep + 1))" | tr '\n' '\0' | xargs -0 -r rm -f --
     echo "$out"
 }
 
 # history_save DIR — write this run as a JSON report into this host's history
 history_save() {
     local tmp out; tmp=$(umask 077; mktemp)
-    generate_json_report "$tmp"
+    generate_json_report "$tmp" || { rm -f "$tmp"; return 1; }
     out=$(history_store "$1" "" "$tmp")
     local rc=$?
     rm -f "$tmp"
@@ -82,8 +102,11 @@ _dashboard_run_obj() {
     # The lines are pasted into the page's script as they are, so every
     # line must have exactly the shape anzen writes. Fleet reports come
     # from the remote host: a compromised one must not inject script
-    # S: a JSON string. Via ENVIRON: awk -v would eat the backslashes
-    S='"([^"\\]|\\.)*"' awk -v full="$2" '
+    # S: a string that is right in JSON and in JavaScript (a bad \u or a CR would
+    # stop the whole script). Via ENVIRON: awk -v would eat the backslashes.
+    # LC_ALL=C: a file name with invalid UTF-8 must not cost the whole report
+    local x='[0-9a-fA-F]'
+    LC_ALL=C S='"([^"\\'$'\r'']|\\(["\\/bfnrt]|u'"$x$x$x$x"'))*"' awk -v full="$2" '
         BEGIN { S = ENVIRON["S"] }
         function chk(re) { if ($0 !~ re) bad = 1 }
         /^  "hostname": /  { chk("^  \"hostname\": " S ",?$"); sub(/,$/, ""); host = $0 }
@@ -116,16 +139,22 @@ _dashboard_run_obj() {
 
 # _dashboard_runs DIR — JS array literal: one object per history file with
 # host, date, summary and sections; findings only for each host's two newest
+# (by the hostname in the file: two hosts can share a directory)
 _dashboard_runs() {
-    local dir=$1 host_dir f first=true n i files obj
+    local dir=$1 host_dir f first=true n i files obj host full
     printf '['
     for host_dir in "$dir"/*/; do
         [ -d "$host_dir" ] || continue
         mapfile -t files < <(ls -1 "$host_dir"*.json 2>/dev/null | sort)
-        n=${#files[@]}
+        n=${#files[@]}; full=()
+        local -A seen=()
+        for (( i = n - 1; i >= 0; i-- )); do
+            host="h $(_history_hostname "${files[$i]}")"
+            [ "${seen["$host"]:-}" = xx ] || { full[i]=1; seen["$host"]+=x; }
+        done
         for (( i = 0; i < n; i++ )); do
             f=${files[$i]}
-            obj=$(_dashboard_run_obj "$f" "$(( i >= n - 2 ))") || {
+            obj=$(_dashboard_run_obj "$f" "${full[i]:-0}") || {
                 echo "[WARN] Dashboard: skipping $f (not an anzen report)" >&2
                 continue
             }
@@ -141,8 +170,9 @@ _dashboard_runs() {
 generate_dashboard() {
     local dir=$1 out=$2
     local runs; runs=$(_dashboard_runs "$dir")
-    # Neutralise "</script>" inside messages so the data cannot end the block
-    runs=${runs//<\//<\\/}
+    # "<" stands only inside strings here. "</script>" would end the block, and
+    # "<!--<script" would keep the real end from being seen
+    runs=${runs//</\\u003c}
     # HOST_TAGS="web-01=prod,web media-01=lab": names and tags are checked,
     # so the JS object below cannot carry markup or script
     local tags="{" entry h t entries=()
@@ -258,7 +288,9 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;
 const days = d => (Date.now() - new Date(d)) / 864e5;
 const fmt = d => new Date(d).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
 
-const byHost = {};
+// No prototype: a host may call itself "constructor" or "__proto__"
+Object.setPrototypeOf(TAGS, null);
+const byHost = Object.create(null);
 for (const r of RUNS) (byHost[r.hostname] ||= []).push(r);
 for (const h in byHost) byHost[h].sort((a, b) => a.date.localeCompare(b.date));
 const hosts = Object.keys(byHost).sort();
@@ -338,7 +370,7 @@ function renderAttention() {
 
 // Per host and finding: start of the current unbroken streak ("since") and
 // how often it came back after going away ("flapping"), from every run's IDs
-const seenOf = {};
+const seenOf = Object.create(null);
 for (const h of hosts) seenOf[h] = byHost[h].map(r => new Set(r.ids || []));
 function histOf(h, id) {
   const runs = byHost[h], seen = seenOf[h];

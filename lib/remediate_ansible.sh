@@ -292,7 +292,7 @@ PLAY
       when: anzen_failed | int > 0
 END
         printf '\n# ── End of remediation (%s findings) ──\n' "$count"
-    } > "$output_file"
+    } > "$output_file" || exit 1
     # Same rule as remediate.sh: it lists what is wrong with the host
     chmod 600 "$output_file"
     echo "$count" )

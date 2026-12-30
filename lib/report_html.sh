@@ -183,7 +183,7 @@ details.lesson[open] > summary::before { content: "▾ "; }
     <div class="meta-item"><div class="meta-label">Hostname</div><div class="meta-value">$(_hostname)</div></div>
     <div class="meta-item"><div class="meta-label">OS</div><div class="meta-value">$(_html_escape "$OS_PRETTY")</div></div>
     <div class="meta-item"><div class="meta-label">Kernel</div><div class="meta-value">$(uname -r)</div></div>
-    <div class="meta-item"><div class="meta-label">Public IP</div><div class="meta-value">${ANZEN_PUBLIC_IP:-unavailable}</div></div>
+    <div class="meta-item"><div class="meta-label">Public IP</div><div class="meta-value">$(_html_escape "${ANZEN_PUBLIC_IP:-unavailable}")</div></div>
     <div class="meta-item"><div class="meta-label">Audited By</div><div class="meta-value">$(whoami)</div></div>
     <div class="meta-item"><div class="meta-label">Date</div><div class="meta-value">$(date "+%Y-%m-%d %H:%M %Z")</div></div>
   </div>

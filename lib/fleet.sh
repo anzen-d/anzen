@@ -19,7 +19,7 @@ SERVICE_COUNT_WARN SERVICE_COUNT_FAIL PASS_MAX_DAYS_WARN TLS_WARN_DAYS TLS_FAIL_
 SCORE_FAIL_PENALTY SCORE_WARN_PENALTY EXCLUDE_CHECKS CUSTOM_SUID_WHITELIST EXCLUDE_PATHS
 WW_FILE_CAP FAIL_AS_WARN CVE_SEVERITY CVE_IGNORE_UNFIXED CVE_SCAN_IMAGES CVE_TIMEOUT
 CVE_SKIP_DIRS IMAGE_MAX_AGE_DAYS IMAGE_CHECK_UPDATES IMAGE_WARN_LATEST TRUSTSTORE_SCAN_CONTAINERS
-CVE_NEW_DAYS KEV_CHECK KEV_URL"
+CVE_NEW_DAYS KEV_CHECK KEV_URL SSHOLE_SCAN_CONTAINERS"
 
 # ANZEN_SSH overrides the ssh binary (tests use a local stand-in)
 _FLEET_SSH=("${ANZEN_SSH:-ssh}" -o BatchMode=yes -o ConnectTimeout=10)
@@ -204,8 +204,13 @@ _fleet_run_host() {
         _fleet_ssh "$host" \
             "if [ \"\$(id -u)\" -ne 0 ] && sudo -n true 2>/dev/null; then sudo -n $run; else $run; fi"
     else
+        # The host stops the audit itself too: when ssh is stopped here, or the
+        # connection is lost, the remote command would go on (macOS has no timeout).
+        # A question of its own: the login shell there can be zsh or fish
+        local stop=""
+        _fleet_ssh "$host" "timeout -k 10 5 true" >/dev/null 2>&1 && stop="timeout -k 10 $((_FLEET_DEADLINE - SECONDS)) "
         _fleet_ssh "$host" \
-            "bash $qtmp/anzen.sh$fmt_flags --output=$qtmp/out.json ${qargs[*]:-}"
+            "${stop}bash $qtmp/anzen.sh$fmt_flags --output=$qtmp/out.json ${qargs[*]:-}"
     fi
     rc=$?
     for ext in $(_fleet_formats); do
@@ -251,6 +256,7 @@ run_fleet() {
     IFS=',' read -ra list <<< "$hosts"
 
     local h worst=0 rc work json name prev new nf score ext dest base suffix n
+    local hist_name hist_json names=$'\n'
     local _FLEET_DEADLINE=0 _FLEET_V2_IDS=$'\n' limit=${FLEET_HOST_TIMEOUT:-7200}
     if [[ ! $limit =~ ^[1-9][0-9]{0,6}$ ]]; then
         echo "[WARN] FLEET_HOST_TIMEOUT must be a number of seconds, using 7200" >&2
@@ -281,16 +287,27 @@ run_fleet() {
             name=$(_fleet_json_field "$json" hostname)
             ${GENERATE_JSON_V2:-false} && _fleet_check_v2 "$h" "$work" "$name"
             # The name becomes a directory and a file name here
-            case $name in ''|.*|*/*|*[[:cntrl:]]*) name=${h#*@} ;; esac
+            # and part of messages, where echo -e reads a backslash
+            case $name in ''|.*|*/*|*\\*|*[[:cntrl:]]*) name=${h#*@} ;; esac
             nf=$(sed -n 's/^  "summary": {"fail": \([0-9]*\),.*/\1/p' "$json")
             score=$(sed -n 's/.*"score": \([0-9]*\)}.*/\1/p' "$json" | head -1)
             new=""
+            # A second host with this hostname must not continue the history of
+            # the first: it goes under the name it has in --remote
+            hist_name=$name hist_json=$json
+            if [[ $names == *$'\n'"$name"$'\n'* && ${h#*@} != "$name" ]]; then
+                hist_name=${h#*@} hist_json="$work/history.json"
+                sed 's/^  "hostname": .*/  "hostname": "'"$hist_name"'",/' "$json" > "$hist_json"
+                echo "[WARN] $h: another host reported the same hostname, its name in history and alerts is $hist_name" >&2
+            fi
+            names+="$name"$'\n'
             # PARTIAL_RUN (anzen.sh): --check runs stay out of history and alerts
             if [ -n "${HISTORY_DIR:-}" ] && ! ${PARTIAL_RUN:-false}; then
-                prev=$(history_latest "$HISTORY_DIR" "$name")
-                [ -n "$prev" ] && new=$(history_new_fails_json "$prev" "$json")
-                history_store "$HISTORY_DIR" "$name" "$json" >/dev/null && \
-                    echo -e "${BOLD}${CYAN}  History   : $(history_latest "$HISTORY_DIR" "$name")${NC}"
+                prev=$(history_latest "$HISTORY_DIR" "$hist_name")
+                [ -n "$prev" ] && new=$(history_new_fails_json "$prev" "$hist_json")
+                if history_store "$HISTORY_DIR" "$hist_name" "$hist_json" >/dev/null; then
+                    echo -e "${BOLD}${CYAN}  History   : $(history_latest "$HISTORY_DIR" "$hist_name")${NC}"
+                else echo "[WARN] $h: this run was not saved to $HISTORY_DIR" >&2; fi
             fi
             # Requested reports: --output (one host; extension swapped when several
             # formats) or reports/anzen_<host>_<ts>.<ext>
@@ -306,7 +323,8 @@ run_fleet() {
                 [ "$ext" != v2.json ] || [ -s "$work/ok.v2.json" ] || continue
                 if [ "${#list[@]}" -eq 1 ] && [ -n "${OUTPUT_FILE:-}" ]; then
                     dest=$OUTPUT_FILE
-                    [ "${#saved[@]}" -gt 1 ] && dest="${OUTPUT_FILE%.*}.$ext"
+                    # Only the extension of the file, not a dot in a directory
+                    [ "${#saved[@]}" -gt 1 ] && { [[ ${dest##*/} != *.* ]] || dest=${dest%.*}; dest+=".$ext"; }
                 else
                     mkdir -p "$REPORT_DIR"
                     base="$REPORT_DIR/anzen_${name%%.*}_$TIMESTAMP"; suffix=$ext
@@ -325,12 +343,14 @@ run_fleet() {
                         echo -e "${BOLD}${CYAN}  JSON v2   : $dest${NC}"
                     else
                         echo "[WARN] $h: could not write the v2 report to $dest" >&2
+                        [ "$rc" -ne 0 ] || rc=1
                     fi
                     continue
                 fi
-                cp "$work/out.$ext" "$dest" && echo -e "${BOLD}${CYAN}  Report    : $dest${NC}"
+                if cp "$work/out.$ext" "$dest"; then echo -e "${BOLD}${CYAN}  Report    : $dest${NC}"
+                else echo "ERROR: $h: could not write the $ext report to $dest" >&2; [ "$rc" -ne 0 ] || rc=1; fi
             done
-            ${PARTIAL_RUN:-false} || notify_run "${nf:-0}" "${score:-0}" "$new" "$name"
+            ${PARTIAL_RUN:-false} || notify_run "${nf:-0}" "${score:-0}" "$new" "$hist_name"
         fi
         rm -rf "$work"
         case "$rc" in

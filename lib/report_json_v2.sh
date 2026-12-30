@@ -227,7 +227,7 @@ generate_json_v2_report() {
         }
         END { printf "%s]\n}\n", (written ? "\n  " : "") }
     ' stage=1 "$checks" stage=2 "$controls" stage=3 <(_remedy_reviews) stage=4 "$meta" \
-      stage=5 "$FINDINGS_FILE" > "$1"
+      stage=5 "$FINDINGS_FILE" | cat > "$1"   # cat: BusyBox awk does not notice a full disk
 }
 
 # check_json_v2_report FILE HOSTNAME ASSET_ID — print a v2 report that came from

@@ -3,6 +3,7 @@
 # Copyright (C) 2026 The Anzen contributors
 # lib/baseline.sh — Baseline management and regression detection
 
+declare -p CHECKS >/dev/null 2>&1 || CHECKS=()   # set by anzen.sh
 BASELINE_FILE="${REPORT_DIR:-${ANZEN_DIR}/reports}/.baseline.json"
 
 save_baseline() {
@@ -15,6 +16,7 @@ save_baseline() {
         return 1
     fi
 
+    rm -f "$output.tmp"
     # Minimal JSON of the FAIL findings, one per line so _baseline_entries can
     # read it back with sed — no report_json or python3 dependency
     local date_str; date_str=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
@@ -32,7 +34,11 @@ save_baseline() {
             first=false
         done < "$FINDINGS_FILE"
         printf '\n  ],\n  "fail_count": %d\n}\n' "$fail_count"
-    } > "$output"
+    } > "$output.tmp" && mv "$output.tmp" "$output" || {
+        rm -f "$output.tmp"
+        echo "ERROR: could not write the baseline to $output" >&2
+        return 1
+    }
 
     echo -e "${GREEN}  Baseline saved: $output ($fail_count FAILs)${NC}"
 }
@@ -84,14 +90,20 @@ diff_baseline() {
     if [ -n "$new_fails" ]; then
         echo -e "${BOLD}${RED}  NEW FAILURES (regressions):${NC}"
         while IFS= read -r f; do
-            echo -e "  ${RED}+ $f${NC}"
+            printf '  %b+ %s%b\n' "$RED" "$f" "$NC"
         done <<< "$new_fails"
+    fi
+
+    # With --check most modules did not run: what they found is not fixed
+    if [ "${#CHECKS[@]}" -gt 0 ]; then
+        resolved_fails=""
+        echo -e "  Partial run (--check): fixed findings are not listed."
     fi
 
     if [ -n "$resolved_fails" ]; then
         echo -e "${BOLD}${GREEN}  RESOLVED (fixed since baseline):${NC}"
         while IFS= read -r f; do
-            echo -e "  ${GREEN}- $f${NC}"
+            printf '  %b- %s%b\n' "$GREEN" "$f" "$NC"
         done <<< "$resolved_fails"
     fi
 

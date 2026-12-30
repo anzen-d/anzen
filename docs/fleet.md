@@ -27,11 +27,13 @@ installation needed. Give one host or a comma-separated fleet:
   or gave no JSON report.
 - Each host has two hours (`FLEET_HOST_TIMEOUT`, in seconds) for the copy, the
   audit and the downloads. After that anzen stops waiting, says so and goes on
-  with the next host. The audit may still run on the slow one.
+  with the next host. A Linux host stops its audit at the same time; on macOS
+  and Windows it may still run.
 - A report over 20 MB is not saved, with a `[WARN]` line.
 - Two hosts with the same short name get numbered files
-  (`anzen_web_<timestamp>-1.json`). Their history is still one directory, so
-  give hosts different names.
+  (`anzen_web_<timestamp>-1.json`). Their history is one directory, but each is
+  compared only with its own runs (by the full hostname). When two hosts report
+  exactly the same hostname, the second one is stored under its `--remote` name.
 
 Schedule a fleet next to the local audit — each keeps its own cron line:
 
@@ -199,7 +201,8 @@ sudo ./anzen.sh --config=/etc/anzen/anzen.conf --remote=root@pve,root@nas --sche
 ```
 
 The cron job runs `--quiet --txt --json` (plus `--config=`, `--history=`,
-`--parallel` and `--remote=` when given) and pipes output to `logger -t anzen`.
+`--parallel`, `--remote=`, `--offline`, `--strict`, `--check=`, the pentest
+target options and more report formats when given) and pipes output to `logger -t anzen`.
 Each entry is tagged `# anzen:local` or `# anzen:<hosts>`: re-scheduling
 replaces only the entry with the same target. Combine with `HISTORY_DIR`,
 `NOTIFY_ON=regression` and `HEARTBEAT_URL` (see

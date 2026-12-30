@@ -236,6 +236,11 @@ EOF
         _anzen_bak '$BATS_TEST_TMPDIR/f.conf'; cat '$BATS_TEST_TMPDIR/bak$BATS_TEST_TMPDIR/f.conf'"
     [ "$status" -eq 0 ]
     [ "$output" = "old" ]
+    # No room for the copy: the script ends before the edit
+    run bash -c "_bak_dir=/dev/null/bak; $fn
+        _anzen_bak '$BATS_TEST_TMPDIR/f.conf'; echo edited"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"stopped before it is changed"* && "$output" != *edited* ]]
 }
 
 @test "remediate: sshd_config that sshd rejects is put back from the copy" {
