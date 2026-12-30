@@ -69,10 +69,13 @@ run_tls_check() {
     local cert_files=()
     while IFS= read -r f; do
         cert_files+=("$f")
-    done < <(find /etc/ssl /etc/nginx /etc/apache2 /etc/letsencrypt /opt \
-        -type f \( -name "*.crt" -o -name "*.pem" -o -name "fullchain.pem" \) \
-        ! -name "*ca*" ! -name "*chain*" \
-        2>/dev/null | head -20)
+    # certbot keeps every old certificate in archive/ and links live/ to the
+    # current one: only that one counts
+    done < <({ for f in /etc/letsencrypt/live/*/cert.pem; do [ -e "$f" ] && readlink -f "$f"; done
+        find /etc/ssl /etc/nginx /etc/apache2 /etc/letsencrypt /opt \
+        -path /etc/letsencrypt/archive -prune -o -type f \( -name "*.crt" -o -name "*.pem" -o -name "fullchain.pem" \) \
+        ! -name "*ca*" ! -name "*chain*" -print \
+        2>/dev/null; } | head -20)
     [ "${#cert_files[@]}" -lt 20 ] || f_cut tls.certificate.expiry tls.certificate.weak_key tls.certificate.weak_signature tls.certificate.missing_san
 
     local checked=0
