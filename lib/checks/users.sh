@@ -6,11 +6,24 @@
 run_users_check() {
     section "Users & Sudo"
 
-    # Passwordless sudo, for the user who ran the audit (root can list theirs)
-    local _u _rules _rc; _u=$(_invoking_user)
-    if [ "$EUID" -eq 0 ]; then _rules=$(sudo -n -l -U "$_u" 2>/dev/null)
-    else _rules=$(sudo -n -l 2>/dev/null); fi
-    _rc=$?
+    local etc=${ANZEN_ETC:-/etc}   # for tests
+
+    # Passwordless sudo, for the user who ran the audit. Root can list the rules
+    # of everybody: from cron the user is root, and root needs no rule
+    local _u _rules _rc _o _r _own_clean=false; _u=$(_invoking_user)
+    if [ "$EUID" -eq 0 ]; then
+        _rules=$(sudo -n -l -U "$_u" 2>/dev/null); _rc=$?
+        [[ $_rules =~ NOPASSWD|!authenticate ]] || _own_clean=true
+        while IFS= read -r _o; do
+            _r=$(sudo -n -l -U "$_o" 2>/dev/null)
+            [[ $_r =~ NOPASSWD|!authenticate ]] || continue
+            _rules+=$'\n'$_r; _u+=" $_o"
+        done < <(awk -F: -v u="$_u" '$3 >= 1000 && $1 != u && $7 !~ /(nologin|false|sync|halt|shutdown)$/ { print $1 }' "$etc/passwd")
+        # The finding names only the users with such a rule
+        if $_own_clean && [[ $_u == *' '* ]]; then _u=${_u#* }; fi
+    else _rules=$(sudo -n -l 2>/dev/null); _rc=$?; fi
+    # "Defaults !authenticate" has the same effect as NOPASSWD on every rule
+    [[ $_rules != *'!authenticate'* ]] || _rules=$(sed -E 's/^([[:space:]]+\([^)]*\) )(NOPASSWD: )?/\1NOPASSWD: /' <<< "$_rules")
     if [ "$_rc" -ne 0 ] && [ -z "$_rules" ] && command -v sudo &>/dev/null; then
         # sudo asks for a password before it lists the rules
         f_resource user "$_u"
@@ -35,8 +48,8 @@ run_users_check() {
     fi
 
     # Sudo logging
-    if grep -rqE "^\s*Defaults.*log_output|^\s*Defaults.*logfile|^\s*Defaults.*syslog" \
-        /etc/sudoers /etc/sudoers.d/ 2>/dev/null; then
+    if grep -rqE "^\s*Defaults([^#]*[^#!])?(log_output|logfile|syslog)" \
+        "$etc/sudoers" "$etc/sudoers.d/" 2>/dev/null; then
         ok "Sudo logging is configured"
     else
         [ -r /etc/sudoers ] || f_status error
@@ -62,18 +75,18 @@ run_users_check() {
     info "Human accounts with login shells: $LOGIN_USERS"
 
     # Empty passwords — cross-reference /etc/passwd for UID (shadow $3 is lastchg, not UID)
-    EMPTY_PASS=""
-    while IFS=: read -r uname _ uid _; do
-        [[ "$uid" =~ ^[0-9]+$ ]] || continue
-        [ "$uid" -lt 1000 ] && continue
-        shadow_pass=$(_priv awk -F: -v u="$uname" '$1==u{print $2}' /etc/shadow 2>/dev/null)
-        if [ -z "$shadow_pass" ] || [ "$shadow_pass" = "!!" ] || [ "$shadow_pass" = "!" ]; then
-            EMPTY_PASS="$EMPTY_PASS $uname"
-        fi
-    done < /etc/passwd
-    EMPTY_PASS="${EMPTY_PASS# }"
-    if [ -n "$EMPTY_PASS" ]; then
-        _priv test -r /etc/shadow || f_status error
+    # Root counts too. A locked password ("!") is not an empty one: accounts that
+    # log in with a key only have it. No line in shadow: there is no password
+    EMPTY_PASS=$( { _priv cat "$etc/shadow" 2>/dev/null | sed 's/^/s:/'; echo; sed 's/^/p:/' "$etc/passwd"; } | awk -F: '
+        $1 == "s" { shadow[$2] = $3; next }
+        $1 == "p" && ($4 == 0 || $4 >= 1000) && $4 ~ /^[0-9]+$/ && ($3 == "" || $3 == "x" && ($2 in shadow) && shadow[$2] == "") {
+            printf "%s%s", sep, $2; sep = " " }')
+    if [ -z "$EMPTY_PASS" ] && ! _priv test -r "$etc/shadow"; then
+        f_status error
+        f_evidence_redacted file /etc/shadow
+        warn "Could not look for empty passwords: /etc/shadow is not readable"
+        remedy "# run the audit as root"
+    elif [ -n "$EMPTY_PASS" ]; then
         f_evidence_redacted file /etc/shadow
         fail "Human accounts with no/locked password: $EMPTY_PASS"
         remedy "# For each account: passwd -l <username>  OR  passwd <username>"
@@ -82,7 +95,7 @@ run_users_check() {
     fi
 
     # World-writable home dirs
-    WW_HOMES=$(find /home /root -maxdepth 1 -perm -o+w -type d 2>/dev/null)
+    WW_HOMES=$(find -H /home /root -maxdepth 1 -perm -o+w -type d 2>/dev/null)
     if [ -n "$WW_HOMES" ]; then
         local _d _qd=""
         while IFS= read -r _d; do _qd+=" $(_q "$_d")"; done <<< "$WW_HOMES"
@@ -98,13 +111,13 @@ run_users_check() {
         f_resource file "$f"
         warn "Insecure legacy file found: $f"
         remedy "# read $(_q "$f") first: a script can log in with it, or mail is forwarded by it. Copy it aside, then remove it"
-    done < <(find /home /root -maxdepth 2 \
+    done < <(find -H /home /root -maxdepth 2 \
         \( -name ".rhosts" -o -name ".netrc" -o -name ".forward" \) 2>/dev/null)
 
     # Password aging
-    if [ -f /etc/login.defs ]; then
-        MAX_DAYS=$(grep "^PASS_MAX_DAYS" /etc/login.defs | awk '{print $2}')
-        if [ -n "$MAX_DAYS" ] && [ "$((10#$MAX_DAYS))" -gt "${PASS_MAX_DAYS_WARN:-90}" ] 2>/dev/null; then
+    if [ -f "$etc/login.defs" ]; then
+        MAX_DAYS=$(awk '$1 == "PASS_MAX_DAYS" { v = $2 } END { print v }' "$etc/login.defs")
+        if [ "$MAX_DAYS" -gt "${PASS_MAX_DAYS_WARN:-90}" ] 2>/dev/null || [[ $MAX_DAYS == -* ]]; then
             f_evidence file /etc/login.defs "PASS_MAX_DAYS $MAX_DAYS"
             warn "PASS_MAX_DAYS=$MAX_DAYS (recommended ≤ ${PASS_MAX_DAYS_WARN:-90})"
             remedy "sed -i 's/^PASS_MAX_DAYS.*/PASS_MAX_DAYS 90/' /etc/login.defs"
@@ -115,10 +128,10 @@ run_users_check() {
     fi
 
     # pwquality
-    if [ -f /etc/security/pwquality.conf ]; then
-        MIN_LEN=$(grep -E "^\s*minlen\s*=" /etc/security/pwquality.conf 2>/dev/null \
-            | awk -F= '{print $2}' | tr -d ' ' | head -1)
-        if [ -n "$MIN_LEN" ] && [ "$((10#$MIN_LEN))" -ge 12 ] 2>/dev/null; then
+    if [ -f "$etc/security/pwquality.conf" ]; then
+        MIN_LEN=$(cat "$etc"/security/pwquality.conf.d/*.conf "$etc/security/pwquality.conf" 2>/dev/null \
+            | sed -nE 's/^[[:space:]]*minlen[[:space:]]*=[[:space:]]*(-?[0-9]+).*/\1/p' | tail -1)
+        if [ "$MIN_LEN" -ge 12 ] 2>/dev/null; then
             f_evidence file /etc/security/pwquality.conf "minlen = $MIN_LEN"
             ok "Password minimum length: $MIN_LEN (pwquality)"
         elif [ -n "$MIN_LEN" ]; then
@@ -137,20 +150,21 @@ run_users_check() {
     section "PAM Account Lockout"
 
     local pam_lockout=false
-    if [ -f /etc/security/faillock.conf ]; then
-        DENY=$(grep -E "^\s*deny\s*=" /etc/security/faillock.conf 2>/dev/null | awk -F= '{print $2}' | tr -d ' ')
-        if [ -n "$DENY" ] && [ "$((10#$DENY))" -gt 0 ] 2>/dev/null; then
+    if [ -f "$etc/security/faillock.conf" ]; then
+        DENY=$(sed -nE 's/^[[:space:]]*deny[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' "$etc/security/faillock.conf" 2>/dev/null | tail -1)
+        # Without the module in the PAM stack nothing reads faillock.conf
+        if [ "${DENY:-0}" -gt 0 ] && grep -rqsE '^[^#]*pam_faillock' "$etc/pam.d/"; then
             f_evidence file /etc/security/faillock.conf "deny = $DENY"
             ok "pam_faillock configured (deny after $DENY failures)"
             pam_lockout=true
         fi
     fi
-    if ! $pam_lockout && grep -rqE "pam_faillock|pam_tally2" /etc/pam.d/ 2>/dev/null; then
+    if ! $pam_lockout && grep -rqE "^[^#]*(pam_faillock|pam_tally2)" "$etc/pam.d/" 2>/dev/null; then
         ok "PAM account lockout configured (pam_faillock/pam_tally2)"
         pam_lockout=true
     fi
     if ! $pam_lockout; then
-        f_evidence file /etc/pam.d "no pam_faillock or pam_tally2, no deny in /etc/security/faillock.conf"
+        f_evidence file /etc/pam.d "no pam_faillock or pam_tally2"
         warn "No PAM account lockout — brute force will not lock accounts"
         remedy "# Add pam_faillock.so to the PAM auth stack (see pam_faillock(8) EXAMPLES); Ubuntu 24.04 ships no pam-auth-update profile for it"
     fi
