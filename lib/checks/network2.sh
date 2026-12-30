@@ -118,7 +118,8 @@ run_network2_check() {
     # SYN cookies
     local syn_cookies
     syn_cookies=$(_sysctl net.ipv4.tcp_syncookies 2>/dev/null)
-    if [ "${syn_cookies:-0}" -ne 1 ]; then
+    # 2 sends them always, 1 when the queue is full
+    if [ "${syn_cookies:-0}" -eq 0 ]; then
         _net2_seen net.ipv4.tcp_syncookies "$syn_cookies"
         fail "SYN cookies not enabled"
         remedy "sysctl -w net.ipv4.tcp_syncookies=1 && echo 'net.ipv4.tcp_syncookies=1' >> /etc/sysctl.d/99-anzen-hardening.conf"

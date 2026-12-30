@@ -27,3 +27,10 @@ _run() { : > "$FINDINGS_FILE"; run_network2_check > /dev/null; }
     _run
     grep -q $'^FAIL\t.*Interface in promiscuous mode: eth0\t' "$FINDINGS_FILE"
 }
+
+@test "network2: tcp_syncookies=2 is on" {
+    net_ipv4_tcp_syncookies=2; _run
+    grep -q $'^OK\t.*SYN cookies enabled' "$FINDINGS_FILE"
+    net_ipv4_tcp_syncookies=0; _run
+    grep -q $'^FAIL\t.*SYN cookies not enabled' "$FINDINGS_FILE"
+}
