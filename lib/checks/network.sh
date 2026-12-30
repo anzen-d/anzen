@@ -27,6 +27,27 @@ _fw_ssh_port() {
     echo "$p"
 }
 
+# _nft_filters — reads "nft list ruleset"; true if the input hook drops by
+# policy, or by a rule in its chain or a chain it jumps to. Debian ships an empty
+# input chain that accepts, and Docker adds only its own chains: no firewall.
+# A rule on "saddr" is a ban list such as that of fail2ban, not a firewall
+_nft_filters() {
+    awk '{ gsub(/comment "[^"]*"/, "") }
+         $1 == "table" { t = $2 " " $3 }
+         $1 == "chain" { c = t " " $2; next }
+         /hook input/  { todo[++n] = c; if (/policy drop/) hit = 1 }
+         c == ""       { next }
+         tolower($0) ~ /(^|[^a-z_-])(drop|reject)([^a-z_-]|$)/ && !/saddr|policy/ { drops[c] = 1 }
+         { l = $0
+           while (match(l, /(jump|goto) [^ ,}]+/)) {
+               to[c] = to[c] "\n" t " " substr(l, RSTART + 5, RLENGTH - 5); l = substr(l, RSTART + RLENGTH) } }
+         END { for (i = 1; i <= n; i++) {
+                   if (todo[i] in seen) continue
+                   seen[todo[i]] = 1; if (todo[i] in drops) hit = 1
+                   m = split(to[todo[i]], a, "\n"); for (j = 2; j <= m; j++) todo[++n] = a[j] }
+               exit !hit }'
+}
+
 # _net_listeners PORT — the addresses PORT listens on, as evidence
 _net_listeners() { echo "listening on $(_svc_listen_addrs "$1" | tr '\n' ' ')"; }
 
@@ -64,8 +85,10 @@ run_network_check() {
     fi
 
     if command -v nft &>/dev/null; then
-        NFT_RULES=$(_priv nft list ruleset 2>/dev/null | grep -c "chain\|rule" || true)
-        if [ "$NFT_RULES" -gt 2 ]; then
+        local ruleset
+        ruleset=$(_priv nft list ruleset 2>/dev/null)
+        NFT_RULES=$(grep -c "chain\|rule" <<< "$ruleset" || true)
+        if [ "$NFT_RULES" -gt 0 ] && _nft_filters <<< "$ruleset"; then
             f_evidence command "nft list ruleset" "$NFT_RULES lines with a chain or rule"
             ok "nftables active ($NFT_RULES rules/chains)"
             fw_active=true
@@ -73,8 +96,12 @@ run_network_check() {
     fi
 
     if ! $fw_active && command -v iptables &>/dev/null; then
-        RULES=$(_priv iptables -L INPUT -n 2>/dev/null | grep -c "^ACCEPT\|^DROP\|^REJECT" || true)
-        if [ "$((10#$RULES))" -gt 2 ]; then
+        local chain
+        chain=$(_priv iptables -L INPUT -n 2>/dev/null)
+        RULES=$(grep -c "^ACCEPT\|^DROP\|^REJECT" <<< "$chain" || true)
+        # Rules that only accept, with the policy ACCEPT, keep nothing out
+        if grep -q '^Chain INPUT (policy DROP' <<< "$chain" \
+           || { [ "$((10#$RULES))" -gt 2 ] && grep -q '^DROP\|^REJECT' <<< "$chain"; }; then
             f_evidence command "iptables -L INPUT -n" "$RULES rules"
             ok "iptables INPUT has $RULES rules"
             fw_active=true
