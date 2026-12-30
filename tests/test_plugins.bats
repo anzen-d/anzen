@@ -93,6 +93,14 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "${FINDINGS_FILE}.met
     grep -q "^FAIL	.*Certificate of example.com:443 EXPIRED" "$FINDINGS_FILE"
 }
 
+@test "backup_age: a path that is a link to the folder of the backups" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/plugins/backup_age.sh"
+    mkdir -p "$T/real"; touch "$T/real/db.sql"; ln -s real "$T/latest"
+    BACKUP_AGE_PATHS="$T/latest:1" run_backup_age_check > /dev/null
+    grep -q "^OK	.*Newest backup in $T/latest is 0 hours old" "$FINDINGS_FILE"
+}
+
 _npm_host() {
     # _npm_host ID NAME BODY — write a proxy host file like NPM generates
     mkdir -p "$T/npm/nginx/proxy_host"

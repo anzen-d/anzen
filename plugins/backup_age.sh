@@ -33,7 +33,7 @@ run_backup_age_check() {
             remedy "# check that $(_q "$path") is mounted and the backup job runs"
             continue
         fi
-        newest=$(_priv find "$path" -maxdepth "${BACKUP_AGE_DEPTH:-2}" -type f \
+        newest=$(_priv find -H "$path" -maxdepth "${BACKUP_AGE_DEPTH:-2}" -type f \
             -exec stat -c %Y {} + 2>/dev/null | sort -n | tail -1)
         if [ -z "$newest" ]; then
             fail "No backup files in $path"
