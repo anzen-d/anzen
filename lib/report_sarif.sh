@@ -3,8 +3,9 @@
 # Copyright (C) 2026 The Anzen contributors
 # lib/report_sarif.sh — SARIF 2.1.0 output (GitHub/GitLab code-scanning compatible)
 
+# Without control characters (colour codes in a banner): JSON does not allow them
 _sarif_escape() {
-    sed 's/\\/\\\\/g; s/"/\\"/g' <<< "$1"
+    printf '%s\n' "$1" | LC_ALL=C tr -d '\001-\011\013-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
 
 generate_sarif_report() {

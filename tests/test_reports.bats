@@ -402,3 +402,17 @@ assert d[0][1] == "\"q\"\\\\." and d[0][2] == "T</script><script>alert(1)" and d
     [ "$status" -eq 0 ] || { echo "$output"; false; }
     [ "$(ANZEN_LESSONS_FILE=/nonexistent _lessons_js)" = "[]" ]
 }
+
+@test "SARIF report: control characters in a message keep it valid JSON" {
+    section "Net"; fail "$(printf 'banner \033[31mred\001')" >/dev/null
+    generate_sarif_report "$REPORT_OUT"
+    python3 -c "
+import json; d = json.load(open('$REPORT_OUT'))
+assert d['runs'][0]['results'][0]['message']['text'] == 'banner [31mred'"
+}
+
+@test "HTML report: the public IP comes from a web service and is escaped" {
+    section "Net"; ok "x" >/dev/null
+    ANZEN_PUBLIC_IP='<script>x</script>' generate_html_report "$REPORT_OUT"
+    grep -q '&lt;script&gt;x' "$REPORT_OUT"
+}
