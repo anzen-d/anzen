@@ -3,6 +3,10 @@
 # Copyright (C) 2026 The Anzen contributors
 # runtimes/oci.sh — Checks for OCI-compatible runtimes: Docker, Podman, nerdctl
 
+# _dj_has REGEX — true if /etc/docker/daemon.json holds REGEX, read without its
+# spaces and line breaks: "key":value, not a "true" that belongs to another key
+_dj_has() { grep -qE "$1" < <(tr -d '[:space:]' < /etc/docker/daemon.json 2>/dev/null); }
+
 _oci_daemon_checks() {
     local rt=$1
     case "$rt" in
@@ -25,7 +29,7 @@ _oci_daemon_checks() {
 
         local dj="/etc/docker/daemon.json"
         if [ -f "$dj" ]; then
-            if grep -q '"no-new-privileges".*true' "$dj" 2>/dev/null; then
+            if _dj_has '"no-new-privileges":true'; then
                 f_resource service docker
                 f_evidence file "$dj" "no-new-privileges is true"
                 ok "Docker: no-new-privileges=true  [CIS 2.18]"
@@ -35,7 +39,7 @@ _oci_daemon_checks() {
                 warn "Docker: no-new-privileges not set globally  [CIS 2.18]"
                 remedy "# Add to $dj: \"no-new-privileges\": true"
             fi
-            if grep -q '"userns-remap"' "$dj" 2>/dev/null; then
+            if _dj_has '"userns-remap":"[^"]'; then
                 f_resource service docker
                 f_evidence file "$dj" "userns-remap is set"
                 ok "Docker: user namespace remapping configured  [CIS 2.8]"
@@ -45,7 +49,7 @@ _oci_daemon_checks() {
                 warn "Docker: userns-remap not configured  [CIS 2.8]"
                 remedy "# Best on a new Docker installation: existing images and containers are hidden after it, and files in bind mounts belong to other user IDs. Add to $dj: \"userns-remap\": \"default\""
             fi
-            if grep -q '"live-restore".*true' "$dj" 2>/dev/null; then
+            if _dj_has '"live-restore":true'; then
                 f_resource service docker
                 f_evidence file "$dj" "live-restore is true"
                 ok "Docker: live-restore enabled"

@@ -82,3 +82,17 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
     AUTHZ="opa-docker-authz" DVER="30.0.0" _oci_daemon_checks docker >/dev/null
     ! grep -q "CVE-2026-34040" "$FINDINGS_FILE"
 }
+
+@test "docker: a setting of daemon.json is read with its own value" {
+    [ -f /.dockerenv ] && [ "$EUID" -eq 0 ] && [ ! -e /etc/docker/daemon.json ] || skip "only in a container"
+    docker() { :; }
+    mkdir -p /etc/docker
+    echo '{"no-new-privileges":false,"live-restore":false,"userns-remap":"","ipv6":true}' > /etc/docker/daemon.json
+    _oci_daemon_checks docker >/dev/null || true
+    printf '{\n  "no-new-privileges" : true,\n  "live-restore":\n true, "userns-remap": "default" }\n' > /etc/docker/daemon.json
+    local bad; bad=$(cat "$FINDINGS_FILE"); : > "$FINDINGS_FILE"
+    _oci_daemon_checks docker >/dev/null || true
+    rm /etc/docker/daemon.json
+    [ "$(grep -c '^WARN.*\(no-new-privileges not set\|userns-remap not conf\|live-restore not en\)' <<< "$bad")" -eq 3 ]
+    [ "$(grep -c '^OK.*\(no-new-privileges=true\|remapping configured\|live-restore enabled\)' "$FINDINGS_FILE")" -eq 3 ]
+}
