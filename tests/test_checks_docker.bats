@@ -20,11 +20,11 @@ case "$1" in
   ps) echo "c1 web" ;;
   inspect)
     case "$*" in
-      *cap=*) printf 'cap=CAP_SYS_ADMIN\npid=host\nipc=\nsec=seccomp=unconfined\nenv=PATH=/usr/bin\nenv=POSTGRES_PASSWORD=hunter2\nenv=DB_PASSWORD_FILE=/run/secrets/db\nenv=TOKENIZERS_PARALLELISM=false\nport=0.0.0.0 8080/tcp\nport=:: 8080/tcp\nport=127.0.0.1 9000/tcp\n' ;;
+      *cap=*) [ -z "${NOCFG:-}" ] || exit 1; printf 'cap=CAP_SYS_ADMIN\npid=host\nipc=\nsec=seccomp=unconfined\nenv=PATH=/usr/bin\nenv=POSTGRES_PASSWORD=hunter2\nenv=DB_PASSWORD_FILE=/run/secrets/db\nenv=TOKENIZERS_PARALLELISM=false\nport=0.0.0.0 8080/tcp\nport=:: 8080/tcp\nport=127.0.0.1 9000/tcp\n' ;;
       *Privileged*) echo false ;;
-      *Config.User*) echo app ;;
+      *Config.User*) echo "${CUSER:-app}" ;;
       *NetworkMode*) echo bridge ;;
-      *Mounts*) echo "" ;;
+      *Mounts*) echo "${MOUNTS:-}" ;;
       *Memory*) echo 268435456 ;;
     esac ;;
 esac
@@ -95,4 +95,13 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
     rm /etc/docker/daemon.json
     [ "$(grep -c '^WARN.*\(no-new-privileges not set\|userns-remap not conf\|live-restore not en\)' <<< "$bad")" -eq 3 ]
     [ "$(grep -c '^OK.*\(no-new-privileges=true\|remapping configured\|live-restore enabled\)' "$FINDINGS_FILE")" -eq 3 ]
+}
+
+@test "docker: user 0:0, root:root or 0:1000 is root, user 1000:0 is not" {
+    for u in 0:0 root:root 0:1000 :5; do
+        : > "$FINDINGS_FILE"; CUSER=$u _oci_container_checks docker >/dev/null
+        grep -q $'^WARN\t.*Running as root: web' "$FINDINGS_FILE"
+    done
+    : > "$FINDINGS_FILE"; CUSER=1000:0 _oci_container_checks docker >/dev/null
+    grep -q $'^OK\t.*No containers running as root' "$FINDINGS_FILE"
 }

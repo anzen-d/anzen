@@ -168,7 +168,8 @@ _oci_container_checks() {
 
         local cuser
         cuser=$("$rt" inspect "$cid" --format '{{.Config.User}}' 2>/dev/null)
-        { [ -z "$cuser" ] || [ "$cuser" = "root" ] || [ "$cuser" = "0" ]; } && {
+        # "0:1000" is root as well: the part after the colon is the group
+        case ${cuser%%:*} in ""|root|0) true ;; *) false ;; esac && {
             f_resource container "$cname"
             f_evidence command "$rt inspect $cname" "Config.User=${cuser:-(empty)}"
             warn "[$rt] Running as root: $cname  [CIS 5.1]"
