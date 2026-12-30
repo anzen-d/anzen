@@ -373,3 +373,55 @@ _conf() {
 }
 
 # ── packages, CVEs, secrets ──────────────────────────────────────────────────
+
+@test "packages: apk and pacman without an index are not up to date" {
+    # shellcheck disable=SC2329
+    apk() { echo 'WARNING: opening from cache https://example.com/main: No such file or directory' >&2; echo 'Installed: Available:'; }
+    # shellcheck disable=SC2329
+    pacman() { return 1; }
+    export ANZEN_PACMAN_SYNC="$T/sync"
+    OS_FAMILY=alpine _run packages; OS_FAMILY=arch _run packages
+    [ "$(grep -c '^WARN	.*Could not check for package updates' "$FINDINGS_FILE")" -eq 2 ]
+    _hasnt 'All packages up to date'
+    # shellcheck disable=SC2329
+    apk() { echo 'Installed: Available:'; }
+    mkdir "$T/sync"; touch "$T/sync/core.db"
+    OS_FAMILY=alpine _run packages; OS_FAMILY=arch _run packages
+    [ "$(grep -c '^OK	.*All packages up to date' "$FINDINGS_FILE")" -eq 2 ]
+}
+
+@test "packages: unattended-upgrades is active only when apt starts it" {
+    # shellcheck disable=SC2329
+    apt-get() { :; }
+    # shellcheck disable=SC2329
+    dpkg-query() { echo "$PKG_STATE"; }
+    # shellcheck disable=SC2329
+    systemctl() { echo active; }
+    # shellcheck disable=SC2329
+    apt-config() { [ -z "$APT_V" ] || echo "APT::Periodic::Unattended-Upgrade \"$APT_V\";"; }
+    PKG_STATE=installed APT_V=1 OS_FAMILY=debian _run packages; _has '^OK	[^	]*	unattended-upgrades is active'
+    : > "$FINDINGS_FILE"
+    PKG_STATE=installed APT_V=0 OS_FAMILY=debian _run packages; PKG_STATE=installed APT_V='' OS_FAMILY=debian _run packages
+    [ "$(grep -c '^WARN	.*unattended-upgrades installed but not active' "$FINDINGS_FILE")" -eq 2 ]
+    # dpkg-reconfigure would leave a file with "0" as it is
+    eval "$(grep -m1 'installed but not active' "$FINDINGS_FILE" | cut -f5 | sed "s|/etc/apt/apt.conf.d|$T|")"
+    grep -qx 'APT::Periodic::Unattended-Upgrade "1";' "$T/20auto-upgrades"
+    PKG_STATE=config-files APT_V=1 OS_FAMILY=debian _run packages; _has '^WARN	[^	]*	unattended-upgrades not installed'
+}
+
+@test "packages: DNF 5 has another package and timer for automatic updates" {
+    # shellcheck disable=SC2329
+    dnf() { :; }
+    # shellcheck disable=SC2329
+    rpm() { [ "$2" = dnf5-plugin-automatic ]; }
+    # shellcheck disable=SC2329
+    systemctl() { printf 'inactive\nactive\n'; return 3; }
+    _priv() { "$@"; }
+    OS_FAMILY=rhel _run packages; _has '^OK	[^	]*	dnf-automatic.timer active'
+    _has '^OK	[^	]*	All packages up to date'
+    # Without a repository dnf knows of no update, and its status is 0
+    : > "$FINDINGS_FILE"
+    # shellcheck disable=SC2329
+    dnf() { [ "$1" != repolist ] || echo 'No repositories available'; }
+    OS_FAMILY=rhel _run packages; _hasnt 'All packages up to date'; _has '^WARN	[^	]*	Could not check for package updates'
+}
