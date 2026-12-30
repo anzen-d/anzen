@@ -447,3 +447,9 @@ system/x;touch pwned3" ]
     mac --check=ssh --json-v2 --output="$V2"
     [[ "$(v2_finding 'ssh.daemon.root_login')" == *'"status": "pass"'* ]]
 }
+
+@test "macos: SIP with parts switched off is not enabled" {
+    STUB_SIP="enabled (Custom Configuration)" mac --check=sip
+    [[ "$output" == *"[WARN] System Integrity Protection in a custom/partial configuration"* ]]
+    [[ "$output" != *"[ OK ]"* ]]
+}

@@ -375,9 +375,10 @@ check_sip() {
     local s; s=$(csrutil status 2>/dev/null)
     f_evidence command "csrutil status" "$s"
     case $s in
+        # "enabled (Custom Configuration)" has parts switched off: look for it first
+        *"Custom Configuration"*|*"unknown"*) warn "System Integrity Protection in a custom/partial configuration" "Boot into Recovery, then: csrutil enable" ;;
         *"status: enabled"*)  ok "System Integrity Protection enabled" ;;
         *"status: disabled"*) fail "System Integrity Protection disabled" "Boot into Recovery, then: csrutil enable" ;;
-        *"Custom Configuration"*|*"unknown"*) warn "System Integrity Protection in a custom/partial configuration" "Boot into Recovery, then: csrutil enable" ;;
         *) f_status error; info "SIP status unavailable" ;;
     esac
 }
