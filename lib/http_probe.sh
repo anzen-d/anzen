@@ -57,7 +57,8 @@ _scan_secrets() {
     # Each rule: "label" "pattern"
     local -a rules=(
         # Private keys
-        "Private key"                    "BEGIN (RSA|EC|DSA|OPENSSH|PGP) PRIVATE KEY"
+        # Without a type: PKCS#8, what openssl writes today
+        "Private key"                    "BEGIN ((RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED) )?PRIVATE KEY"
         # Credentials in key=value form (env files, config files)
         "Password field"                 "(password|passwd|pwd|secret|token|api[_-]?key|auth[_-]?key|access[_-]?key|client[_-]?secret)[[:space:]]*[=:][[:space:]]*['\"]?[^'\"\$\{][^'\"]{4,}"
         # DB connection strings
@@ -73,7 +74,7 @@ _scan_secrets() {
         # Known secret variable names with non-empty values
         "Secret variable"                "(SECRET_KEY|DJANGO_SECRET|APP_SECRET|ENCRYPTION_KEY|SIGNING_KEY|PRIVATE_KEY|MASTER_KEY)[[:space:]]*=[[:space:]]*[^\$\{][^[:space:]]{6,}"
         # htpasswd hash formats
-        "htpasswd hash"                  "^[^:]{1,64}:(\\\$apr1\\\$|\\\$2[ayb]\\\$|\\\{SHA\\\}|[a-zA-Z0-9./]{13}$)"
+        "htpasswd hash"                  "^[^:]{1,64}:(\\\$apr1\\\$|\\\$2[ayb]\\\$|[{]SHA[}]|[a-zA-Z0-9./]{13}$)"
         # PHP config patterns
         "PHP DB credential"              "define\(['\"]DB_(PASSWORD|USER|HOST|NAME)['\"]"
         # Git credential helpers with embedded creds
