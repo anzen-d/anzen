@@ -81,7 +81,8 @@ run_truststore_check() {
 
     # System bundles (Debian/Ubuntu/Alpine/Arch, RHEL/Fedora, openSUSE); several
     # paths are often symlinks to one file, so each real file is read once
-    local upd="update the ca-certificates package (apt/dnf/zypper/apk/pacman upgrade ca-certificates)"
+    # Advice, not commands: remediate.sh runs every remedy without a "#"
+    local upd="# update the ca-certificates package (apt/dnf/zypper/apk/pacman upgrade ca-certificates)"
     local f real
     local -A seen=()
     for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt \
@@ -96,13 +97,13 @@ run_truststore_check() {
     # Locally added anchors, merged into the bundle by update-ca-certificates
     for f in /usr/local/share/ca-certificates /etc/pki/ca-trust/source/anchors /etc/ca-certificates/trust-source/anchors; do
         [ -d "$f" ] || continue
-        _truststore_scan "$f" "remove the certificate from $f, then run update-ca-certificates / update-ca-trust" \
+        _truststore_scan "$f" "# remove the certificate from $f, then run update-ca-certificates / update-ca-trust" \
             < <(find "$f" -type f \( -name '*.crt' -o -name '*.pem' \) -exec cat {} + 2>/dev/null | _pem_fingerprints)
     done
 
     # Java ships its own cacerts keystore, independent of the OS bundle
     if command -v keytool &>/dev/null; then
-        _truststore_scan "Java cacerts" "update the JDK, or remove the alias: keytool -delete -cacerts -alias <alias>" \
+        _truststore_scan "Java cacerts" "# update the JDK, or remove the alias: keytool -delete -cacerts -alias <alias>" \
             < <(keytool -list -rfc -cacerts -storepass changeit 2>/dev/null | _pem_fingerprints)
     fi
 
@@ -126,7 +127,7 @@ run_truststore_check() {
                 [ -n "$pem" ] || continue
                 _bundle_cache "$pem"
                 _truststore_scan "container $name ($image)" \
-                    "pull/rebuild $image with updated ca-certificates, then recreate $name" \
+                    "# pull/rebuild $image with updated ca-certificates, then recreate $name" \
                     <<< "${_TS_CACHE[$_TS_KEY]}"
                 break
             done

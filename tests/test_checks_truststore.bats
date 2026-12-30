@@ -60,3 +60,22 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
         "$ANZEN_DIR/lib/data/distrusted-certs.tsv"
     [ -z "$output" ]
 }
+
+@test "truststore: the advice is not a command in remediate.sh" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/utils.sh"
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/remediate.sh"
+    python3() { return 1; }; python() { return 1; }
+    keytool() { cat "$FX/emudhra-dv-g3b.pem"; }
+    docker() { case "$1" in ps) printf 'c1\tweb\texample/web:1\n' ;; cp) tar -cC "$FX" emudhra-dv-g3b.pem ;; esac; }
+    # The system bundle of the test image is clean, so its line is called here
+    _pem_fingerprints_real=$(_pem_fingerprints < "$FX/emudhra-dv-g3b.pem")
+    _pem_fingerprints() { cat > /dev/null; echo "$_pem_fingerprints_real"; }
+    run_truststore_check > /dev/null
+    grep -q "in Java cacerts:" "$FINDINGS_FILE"; grep -q "in container web " "$FINDINGS_FILE"
+    grep -q "in /etc/ssl/" "$FINDINGS_FILE" || [ ! -f /etc/ssl/certs/ca-certificates.crt ]
+    ! cut -f5 "$FINDINGS_FILE" | grep -v '^#' | grep . || false
+    generate_remediate_script "$BATS_TEST_TMPDIR/r.sh" > /dev/null
+    bash -n "$BATS_TEST_TMPDIR/r.sh"
+}
