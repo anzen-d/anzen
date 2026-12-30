@@ -27,7 +27,8 @@ installation needed. Give one host or a comma-separated fleet:
   or gave no JSON report.
 - Each host has two hours (`FLEET_HOST_TIMEOUT`, in seconds) for the copy, the
   audit and the downloads. After that anzen stops waiting, says so and goes on
-  with the next host. The audit may still run on the slow one.
+  with the next host. A Linux host stops its audit at the same time; on macOS
+  and Windows it may still run.
 - A report over 20 MB is not saved, with a `[WARN]` line.
 - Two hosts with the same short name get numbered files
   (`anzen_web_<timestamp>-1.json`). Their history is one directory, but each is

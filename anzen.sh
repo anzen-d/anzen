@@ -433,6 +433,8 @@ if [ -n "$REMOTE_HOST" ]; then
         case $arg in
             --check=*|--parallel|-p|--strict|--quiet|-q|--no-color|--offline|--target=*|--wan|--resolve-to=*)
                 _fleet_args+=("$arg") ;;
+            --baseline|--diff|--remediate|--ansible|--debug)
+                echo "[WARN] $arg does not work with --remote, run it on the host itself" >&2 ;;
         esac
     done
     run_fleet "$REMOTE_HOST" "${_fleet_args[@]}"
