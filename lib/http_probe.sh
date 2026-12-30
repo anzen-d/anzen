@@ -30,6 +30,7 @@ _http_body() {
 
 # Establish a catch-all baseline for the web app.
 # Sets globals: _CATCHALL=true/false  _CANARY_SIZE=N  _CANARY_CODE=NNN
+# _CANARY_SECRETS=labels of what looks like a secret in the catch-all page
 _establish_baseline() {
     local base=$1
     local rand
@@ -39,6 +40,7 @@ _establish_baseline() {
     _CANARY_SIZE=$(_http_body_size "$canary_url")
     if [ "$_CANARY_CODE" = "200" ]; then
         _CATCHALL=true
+        _CANARY_SECRETS=$(_scan_secrets "$(_http_body "$canary_url")" | sed 's/:.*//')
         info "Catch-all route detected (canary → HTTP 200, ${_CANARY_SIZE}B) — enabling content verification"
     else
         _CATCHALL=false
@@ -108,7 +110,9 @@ _scan_secrets() {
 # Sets global _HIT_SECRETS with matched patterns (space-separated lines).
 _HIT_SECRETS=""
 _classify_hit() {
-    local _path=$1 body=$2 size=$3
+    # In bytes, as curl counts the canary: ${#body} of the caller is in characters
+    local _path=$1 body=$2 LC_ALL=C size
+    size=${#body}
 
     # Gate 1: no catch-all → treat every 200 as noteworthy
     if [ "$_CATCHALL" != "true" ]; then
@@ -116,12 +120,16 @@ _classify_hit() {
         [ -n "$_HIT_SECRETS" ] && return 0 || return 2
     fi
 
-    # Gate 2: size gate — same size as canary → almost certainly catch-all
+    # Gate 2: size gate — same size as canary → almost certainly catch-all,
+    # unless it holds a secret that the canary page does not have: a small .env
+    # is as long as a small catch-all page
     if [ -n "$_CANARY_SIZE" ] && [ "$_CANARY_SIZE" -gt 0 ]; then
         local delta=$(( size - _CANARY_SIZE ))
         delta=${delta#-}
         local threshold=$(( _CANARY_SIZE / 20 + 50 ))
         if [ "$delta" -lt "$threshold" ]; then
+            _HIT_SECRETS=$(_scan_secrets "$body")
+            [ "$(sed 's/:.*//' <<< "$_HIT_SECRETS")" != "${_CANARY_SECRETS:-}" ] && [ -n "$_HIT_SECRETS" ] && return 0
             return 1  # indistinguishable from catch-all
         fi
     fi
