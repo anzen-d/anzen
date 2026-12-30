@@ -747,7 +747,7 @@ function Invoke-PowerShellCheck {
     $sbl = Get-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' 'EnableScriptBlockLogging'
     RegEvidence 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' 'EnableScriptBlockLogging'
     if ($sbl -eq 1) { Ok 'Script block logging enabled' }
-    else { Warn 'PowerShell script block logging disabled' "New-Item -Force 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' | Out-Null; Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' EnableScriptBlockLogging 1" }
+    else { Warn 'PowerShell script block logging disabled' "if (-not (Test-Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging')) { New-Item -Force 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' | Out-Null }; Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' EnableScriptBlockLogging 1" }
     if (Get-Command Get-WindowsOptionalFeature -ErrorAction SilentlyContinue) {
         try {
             $v2 = Get-WindowsOptionalFeature -Online -FeatureName MicrosoftWindowsPowerShellV2Root -ErrorAction Stop
@@ -1009,7 +1009,7 @@ function Invoke-NameResolutionCheck {
     $dns = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient'
     RegEvidence $dns 'EnableMulticast'
     if ((Get-RegValue $dns 'EnableMulticast') -eq 0) { Ok 'LLMNR disabled' }
-    else { Warn 'LLMNR enabled (name spoofing on the local network)' "New-Item -Force '$dns' | Out-Null; Set-ItemProperty '$dns' EnableMulticast 0" }
+    else { Warn 'LLMNR enabled (name spoofing on the local network)' "if (-not (Test-Path '$dns')) { New-Item -Force '$dns' | Out-Null }; Set-ItemProperty '$dns' EnableMulticast 0" }
     $ad = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=TRUE' -ErrorAction SilentlyContinue)
     if (-not $ad.Count) { Info 'No network adapters with IP found' -Status error; return }
     $on = @($ad | Where-Object { $_.TcpipNetbiosOptions -ne 2 })
@@ -1170,7 +1170,7 @@ function Invoke-AuditPolicyCheck {
     $pa = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit'
     RegEvidence $pa 'ProcessCreationIncludeCmdLine_Enabled'
     if ((Get-RegValue $pa 'ProcessCreationIncludeCmdLine_Enabled') -eq 1) { Ok 'Process creation events include the command line' }
-    else { Warn 'Process creation events do not include the command line' "New-Item -Force '$pa' | Out-Null; Set-ItemProperty '$pa' ProcessCreationIncludeCmdLine_Enabled 1" }
+    else { Warn 'Process creation events do not include the command line' "if (-not (Test-Path '$pa')) { New-Item -Force '$pa' | Out-Null }; Set-ItemProperty '$pa' ProcessCreationIncludeCmdLine_Enabled 1" }
     try {
         $log = Get-WinEvent -ListLog Security -ErrorAction Stop
         $mb = [int]($log.MaximumSizeInBytes / 1MB)

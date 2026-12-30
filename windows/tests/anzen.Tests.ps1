@@ -798,4 +798,10 @@ Describe 'Windows variants' {
             }
         }
     }
+    It 'has no fix that empties a registry key: New-Item -Force makes an existing key again' {
+        $text = [IO.File]::ReadAllText([IO.Path]::Combine($PSScriptRoot, '..', 'anzen.ps1'))
+        $new = [regex]::Matches($text, "New-Item -Force ('[^']+')")
+        $new.Count | Should -Be 3
+        foreach ($m in $new) { $text | Should -Match ([regex]::Escape("if (-not (Test-Path $($m.Groups[1].Value))) { $($m.Value)")) }
+    }
 }
