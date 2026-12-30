@@ -216,6 +216,7 @@ _custom() {
     printf 'CUSTOM_CHECKS_DIR=%s\n' "$OUT_DIR/cc2" > "$OUT_DIR/anzen/anzen.conf"; chmod 600 "$OUT_DIR/anzen/anzen.conf"
     run "$OUT_DIR/anzen/anzen.sh" --config="$OUT_DIR/c.conf" --check=site_x
     [[ "$output" == *"from --config"* ]]
+    [[ "$output" == *"anzen.conf is not read"* ]]
     run "$OUT_DIR/anzen/anzen.sh" --check=site_x
     [[ "$output" == *"from anzen.conf"* ]]
 }

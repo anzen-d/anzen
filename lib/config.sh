@@ -118,7 +118,11 @@ PLUGINS="${PLUGINS:-}"           # plugins/ to enable, e.g. "backup_age cert_exp
 # Load user config if present (overrides defaults above). Not next to --config=:
 # it would win over the file that was asked for
 _conf="${ANZEN_DIR}/anzen.conf"
-[ -z "${CONFIG_FILE:-}" ] && [ -f "$_conf" ] && _safe_source_config "$_conf"
+if [ -f "$_conf" ] && [ -n "${CONFIG_FILE:-}" ]; then
+    [ "$CONFIG_FILE" -ef "$_conf" ] || echo "[INFO] $_conf is not read, --config=$CONFIG_FILE is used instead" >&2
+elif [ -f "$_conf" ]; then
+    _safe_source_config "$_conf"
+fi
 unset _conf
 
 export DISK_WARN_PCT DISK_FAIL_PCT MEM_WARN_PCT MEM_FAIL_PCT
