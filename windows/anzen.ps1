@@ -362,10 +362,16 @@ function Invoke-DefenderCheck {
     try { $s = Get-MpComputerStatus -ErrorAction Stop } catch {
         Warn "Defender status unavailable: $($_.Exception.Message)" -Status error; return
     }
-    if ($s.AntivirusEnabled)          { Ok 'Antivirus enabled' }
-    else                              { Fail 'Defender antivirus disabled' 'Set-MpPreference -DisableRealtimeMonitoring $false' }
-    if ($s.RealTimeProtectionEnabled) { Ok 'Real-time protection enabled' }
-    else                              { Fail 'Real-time protection disabled' 'Set-MpPreference -DisableRealtimeMonitoring $false' }
+    $mode = "$($s | Select-Object -ExpandProperty AMRunningMode -ErrorAction SilentlyContinue)"
+    # Next to another antivirus, Defender runs in passive mode without real-time protection
+    if (-not $s.RealTimeProtectionEnabled -and $mode -match 'Passive|EDR Block') {
+        Info "Defender status: $mode, another antivirus should protect this computer — verify it manually" -Status manual
+    } else {
+        if ($s.AntivirusEnabled)          { Ok 'Antivirus enabled' }
+        else                              { Fail 'Defender antivirus disabled' 'Set-MpPreference -DisableRealtimeMonitoring $false' }
+        if ($s.RealTimeProtectionEnabled) { Ok 'Real-time protection enabled' }
+        else                              { Fail 'Real-time protection disabled' 'Set-MpPreference -DisableRealtimeMonitoring $false' }
+    }
     $sigAge = [int]$s.AntivirusSignatureAge
     if ($sigAge -gt 7) { Warn "Antivirus signatures $sigAge days old" 'Update-MpSignature' }
     else               { Ok   "Antivirus signatures $sigAge days old" }
@@ -374,7 +380,6 @@ function Invoke-DefenderCheck {
         else                      { Warn 'Tamper protection off' 'Start-Process windowsdefender://threatsettings' }
     }
     # Cloud lookups and PUA blocking: only meaningful while Defender is the active antivirus
-    $mode = $s | Select-Object -ExpandProperty AMRunningMode -ErrorAction SilentlyContinue
     if ($mode -and $mode -ne 'Normal') { return }
     $p = Get-MpPreference -ErrorAction SilentlyContinue
     if (-not $p) { Info 'Defender preferences unavailable' -Status error; return }

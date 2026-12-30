@@ -819,4 +819,14 @@ Describe 'Windows variants' {
         ($script:Findings | Where-Object message -like 'Built-in Administrator*').remedy | Should -Match '^Disable-LocalUser -SID .*S-1-5-21-1-2-3-500.*  # only when'
         ($script:Findings | Where-Object message -like 'Account x*').remedy | Should -Be "net user 'x`$(calc)' /passwordreq:yes"
     }
+    It 'does not fail Defender in passive mode next to another antivirus' {
+        Mock Get-MpComputerStatus { [pscustomobject]@{ AMRunningMode = 'Passive Mode'; AntivirusEnabled = $true; RealTimeProtectionEnabled = $false; AntivirusSignatureAge = 1 } }
+        Invoke-DefenderCheck 6>$null
+        @($script:Findings | Where-Object level -eq 'FAIL').Count | Should -Be 0
+        ($script:Findings | Where-Object message -like 'Defender status: Passive Mode*').status | Should -Be 'manual'
+        Reset-Findings
+        Mock Get-MpComputerStatus { [pscustomobject]@{ AMRunningMode = 'Normal'; AntivirusEnabled = $true; RealTimeProtectionEnabled = $false; AntivirusSignatureAge = 1 } }
+        Invoke-DefenderCheck 6>$null
+        ($script:Findings | Where-Object message -eq 'Real-time protection disabled').level | Should -Be 'FAIL'
+    }
 }
