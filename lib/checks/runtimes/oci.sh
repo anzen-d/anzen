@@ -189,10 +189,11 @@ _oci_container_checks() {
         vols=$("$rt" inspect "$cid" --format '{{range .Mounts}}{{.Source}}|{{end}}' 2>/dev/null)
         IFS='|' read -ra volarr <<< "$vols"
         for vol in "${volarr[@]}"; do
-            vol="${vol%/}"
+            [ "$vol" = / ] || vol="${vol%/}"
             case "$vol" in
-                ""|/) ;;
-                /etc|/proc|/sys|/var/run/docker.sock|/run/docker.sock|/run/podman|/root)
+                "") ;;
+                # The list of CIS 5.5, and the folders that hold docker.sock
+                /|/boot|/dev|/etc|/lib|/proc|/sys|/usr|/run|/var/run|/var/run/docker.sock|/run/docker.sock|/run/podman|/root)
                     f_resource container "$cname"
                     f_evidence command "$rt inspect $cname" "Mounts: $vol"
                     fail "[$rt] $cname mounts sensitive path: $vol  [CIS 5.5]"

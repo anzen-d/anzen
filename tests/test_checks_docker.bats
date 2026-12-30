@@ -105,3 +105,10 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
     : > "$FINDINGS_FILE"; CUSER=1000:0 _oci_container_checks docker >/dev/null
     grep -q $'^OK\t.*No containers running as root' "$FINDINGS_FILE"
 }
+
+@test "docker: a mount of the host root or of /run is a sensitive path" {
+    MOUNTS='/srv/data|/|/var/run/|/dev|/lib/modules|' _oci_container_checks docker >/dev/null
+    grep -qF 'web mounts sensitive path: /  [CIS 5.5]' "$FINDINGS_FILE"
+    grep -qF 'web mounts sensitive path: /var/run  [CIS 5.5]' "$FINDINGS_FILE"
+    [ "$(grep -c 'mounts sensitive path' "$FINDINGS_FILE")" -eq 3 ]
+}
