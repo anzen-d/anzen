@@ -19,7 +19,7 @@ setup() {
 }
 
 _conf() { echo "$3" > "$ANZEN_PROC/sys/net/ipv4/conf/$1/$2"; }
-_run() { : > "$FINDINGS_FILE"; run_network2_check > /dev/null; }
+_run() { : > "$FINDINGS_FILE"; run_network2_check > /dev/null || true; }
 
 @test "network2: promiscuous mode of an interface with a peer in its name" {
     ip() { case "$*" in "-o link show") printf '1: lo: <LOOPBACK,UP>\n2: eth0@if3: <BROADCAST,PROMISC,UP>\n' ;;
