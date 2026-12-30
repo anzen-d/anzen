@@ -15,21 +15,28 @@ _history_host_dir() {
 
 _history_hostname() { sed -n '/^  "hostname": "/{s/^  "hostname": "\(.*\)",\{0,1\}$/\1/p;q;}' "$1"; }
 
-# _history_files DIR [HOST] — history files of the host, newest first. Hosts
+# _history_files DIR HOST — history files of this host only, newest first. Hosts
 # with one short name share a directory: web.example.com does not get the files
-# of web.example.net. A file that has only the short name can be of either
+# of web.example.net
 _history_files() {
-    local d f n host=${2:-$(_hostname)}
-    d=$(_history_host_dir "$1" "$host")
+    local d f n
+    d=$(_history_host_dir "$1" "$2")
     ls -1 "$d"/*.json 2>/dev/null | sort -r | while IFS= read -r f; do
         n=$(_history_hostname "$f")
-        case $n in ''|"$host"|"${host%%.*}") ;; *) [ "$host" = "${n%%.*}" ] || continue ;; esac
+        [ -n "$n" ] && [ "$n" != "$2" ] && continue
         printf '%s\n' "$f" || break
     done
 }
 
-# history_latest DIR [HOST] — newest history file for the host, empty if none
-history_latest() { local f; IFS= read -r f < <(_history_files "$@" 2>/dev/null); [ -z "$f" ] || printf '%s\n' "$f"; }
+# history_latest DIR [HOST] — newest history file for the host, empty if none.
+# A host with no run of its own continues the runs under its bare short name
+# (from before its domain was known)
+history_latest() {
+    local f="" host=${2:-$(_hostname)}
+    IFS= read -r f < <(_history_files "$1" "$host" 2>/dev/null)
+    [ -n "$f" ] || IFS= read -r f < <(_history_files "$1" "${host%%.*}" 2>/dev/null)
+    [ -z "$f" ] || printf '%s\n' "$f"
+}
 
 # _history_fail_entries FILE — "ID<TAB>MESSAGE" for each FAIL in a JSON report
 _history_fail_entries() {

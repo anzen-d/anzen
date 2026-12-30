@@ -170,6 +170,9 @@ _run_of() {
     # Runs from before the domain was known still count
     _run_of web 2026-01-05T00:00:00Z
     grep -q '"hostname": "web"' "$(history_latest "$HIST" web.example.org)"
+    # and do not push out the runs of the others
+    for i in 6 7; do _run_of web 2026-01-0${i}T00:00:00Z; done
+    [ "$(ls "$HIST"/web/*.json | wc -l)" -eq 5 ]
     rm -f "$HIST/r.json"
     generate_dashboard "$HIST" "$HIST/index.html"
     grep '"hostname": "web.example.com"' "$HIST/index.html" | grep -q '"message": "problem on web.example.com"'
