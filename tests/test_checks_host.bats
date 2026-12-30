@@ -318,3 +318,29 @@ _conf() {
     _in_container() { return 0; }; run_auditd_check > /dev/null 2>&1 || true; _hasnt 'No NTP service'
     _in_container() { return 1; }; run_auditd_check > /dev/null 2>&1 || true; _has '^FAIL	[^	]*	No NTP service'
 }
+
+@test "services: pg_hba trust is found with a comment behind it and in the second cluster" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/checks/services.sh"
+    # shellcheck disable=SC2329
+    ss() { printf 'h\nLISTEN 0 0 127.0.0.1:5432 *:*\n'; }
+    mkdir -p "$T/pg/14" "$T/pg/16"; export ANZEN_PG_DIRS="$T/pg"
+    printf 'local all all peer\n# host all all all trust\n' > "$T/pg/14/pg_hba.conf"; cp "$T/pg/14/pg_hba.conf" "$T/pg/16/"
+    run_services_check > /dev/null 2>&1 || true; _hasnt "pg_hba.conf: 'trust'"
+    printf 'host all all 0.0.0.0/0 trust  # for now\n' >> "$T/pg/16/pg_hba.conf"
+    run_services_check > /dev/null 2>&1 || true; _has "^FAIL	[^	]*	pg_hba.conf: 'trust' auth"
+}
+
+@test "services: a Samba path with 'public' in it is no guest access" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/checks/services.sh"
+    # shellcheck disable=SC2329
+    ss() { printf 'h\nLISTEN 0 0 0.0.0.0:445 *:*\n'; }
+    # shellcheck disable=SC2329
+    testparm() { printf '[public]\n\tpath = /srv/public\n%s' "$GUEST_LINE"; }
+    _priv() { "$@"; }
+    GUEST_LINE='' run_services_check > /dev/null 2>&1 || true; _hasnt '^(FAIL|WARN)	[^	]*	[^	]*[Gg]uest'
+    GUEST_LINE=$'\tguest ok = Yes\n' run_services_check > /dev/null 2>&1 || true; _has '^(FAIL|WARN)	[^	]*	[^	]*[Gg]uest'
+}
+
+# ── system ───────────────────────────────────────────────────────────────────
