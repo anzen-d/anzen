@@ -36,6 +36,9 @@ teardown() {
     HISTORY_KEEP=2 history_save "$HIST" >/dev/null
     [ "$(ls "$d" | wc -l)" -eq 2 ]
     [ ! -f "$d/20200101T000000Z.json" ]
+    # Also when the files say which host they are from
+    HISTORY_KEEP=1 history_save "$HIST" >/dev/null
+    [ "$(ls "$d" | wc -l)" -eq 1 ]
 }
 
 @test "history_save() with HISTORY_KEEP=0 keeps every run" {

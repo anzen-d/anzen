@@ -15,15 +15,15 @@ _history_host_dir() {
 
 _history_hostname() { sed -n '/^  "hostname": "/{s/^  "hostname": "\(.*\)",\{0,1\}$/\1/p;q;}' "$1"; }
 
-# _history_files DIR HOST — history files of this host only, newest first. Hosts
+# _history_files DIR [HOST] — history files of this host only, newest first. Hosts
 # with one short name share a directory: web.example.com does not get the files
 # of web.example.net
 _history_files() {
-    local d f n
-    d=$(_history_host_dir "$1" "$2")
+    local d f n host=${2:-$(_hostname)}
+    d=$(_history_host_dir "$1" "$host")
     ls -1 "$d"/*.json 2>/dev/null | sort -r | while IFS= read -r f; do
         n=$(_history_hostname "$f")
-        [ -n "$n" ] && [ "$n" != "$2" ] && continue
+        [ -n "$n" ] && [ "$n" != "$host" ] && continue
         printf '%s\n' "$f" || break
     done
 }
