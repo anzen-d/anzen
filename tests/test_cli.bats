@@ -186,3 +186,25 @@ _custom() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"  JSON      : $OUT_DIR/r.json"* ]]
 }
+
+@test "--diff exits 2 on a regression, also together with --baseline" {
+    cp -r "$ANZEN_DIR" "$OUT_DIR/anzen"; rm -rf "$OUT_DIR/anzen/reports"
+    _custom site_x 'fail "one"'
+    local a=("$OUT_DIR/anzen/anzen.sh" --config="$OUT_DIR/c.conf" --check=site_x --no-color)
+    # The first --baseline --diff has nothing to compare with
+    run "${a[@]}" --baseline --diff; [ "$status" -eq 1 ]
+    run "${a[@]}" --diff; [ "$status" -eq 1 ]
+    _custom site_x 'fail "one"; fail "two"'
+    run "${a[@]}" --baseline --diff
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"+ two"* ]]
+    run "${a[@]}" --diff; [ "$status" -eq 1 ]
+    # A module that did not run has fixed nothing
+    run "${a[@]/site_x/path_check}" --diff
+    [[ "$output" != *"RESOLVED"* && "$output" == *"fixed findings are not listed"* ]]
+    # Nowhere to write: the old baseline stays, exit 1
+    _custom site_x 'ok "one"'
+    mkdir "$OUT_DIR/anzen/reports/.baseline.json.tmp"
+    run "${a[@]}" --baseline; [ "$status" -eq 1 ]
+    grep -q '"message": "two"' "$OUT_DIR/anzen/reports/.baseline.json"
+}

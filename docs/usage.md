@@ -189,7 +189,7 @@ has a `durations` object with every module's run time in seconds. A slow
 |------|---------|
 | `0` | Audit complete — no `FAIL` findings |
 | `1` | One or more `FAIL` findings detected |
-| `2` | Baseline diff detected regressions (`--diff` mode) |
+| `2` | Baseline diff detected regressions (`--diff` mode), also when other `FAIL` findings exist |
 | `255` | `--remote`: a host could not be reached or produced no report (worst code across hosts wins otherwise) |
 
 With `--strict`, any `WARN` also exits `1`.

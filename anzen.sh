@@ -682,15 +682,17 @@ if $GENERATE_ANSIBLE; then
     fi
 fi
 
-# ── Baseline ──────────────────────────────────────────────────────────────────
-if $BASELINE; then
-    save_baseline
+# ── Diff ──────────────────────────────────────────────────────────────────────
+# Before --baseline, which replaces what it compares with. Both options without
+# a baseline yet: nothing to compare, this run becomes the first one
+DIFF_EXIT=0
+if $DIFF && { ! $BASELINE || [ -f "$BASELINE_FILE" ]; }; then
+    diff_baseline || DIFF_EXIT=1
 fi
 
-# ── Diff ──────────────────────────────────────────────────────────────────────
-DIFF_EXIT=0
-if $DIFF; then
-    diff_baseline || DIFF_EXIT=1
+# ── Baseline ──────────────────────────────────────────────────────────────────
+if $BASELINE; then
+    save_baseline || REPORT_LOST=true
 fi
 
 echo ""
@@ -700,7 +702,8 @@ echo ""
 FAIL_COUNT=$(grep -c "^FAIL	" "$FINDINGS_FILE" 2>/dev/null) || FAIL_COUNT=0
 WARN_COUNT=$(grep -c "^WARN	" "$FINDINGS_FILE" 2>/dev/null) || WARN_COUNT=0
 $REPORT_LOST && exit 1
+# First: a regression is a new FAIL, so the FAIL rule would always hide it
+[ "$DIFF_EXIT" -gt 0 ] && exit 2
 [ "$((10#${FAIL_COUNT:-0}))" -gt 0 ] && exit 1
 [ "$STRICT" = "true" ] && [ "$((10#${WARN_COUNT:-0}))" -gt 0 ] && exit 1
-[ "$DIFF_EXIT" -gt 0 ] && exit 2
 exit 0
