@@ -67,7 +67,7 @@ run_packages_check() {
                     f_evidence command "apt-config dump APT::Periodic::Unattended-Upgrade" "0 or not set"
                     warn "unattended-upgrades installed but not active"
                     # dpkg-reconfigure leaves an existing file with "0" as it is
-                    remedy "printf 'APT::Periodic::%s \"1\";\\n' Update-Package-Lists Unattended-Upgrade > /etc/apt/apt.conf.d/20auto-upgrades  # then check with apt-config dump APT::Periodic"
+                    remedy 'echo "APT::Periodic::Update-Package-Lists \"1\";" > /etc/apt/apt.conf.d/20auto-upgrades && echo "APT::Periodic::Unattended-Upgrade \"1\";" >> /etc/apt/apt.conf.d/20auto-upgrades  # then check with apt-config dump APT::Periodic'
                 elif [ "$STATUS" = "active" ]; then
                     ok "unattended-upgrades is active"
                 else

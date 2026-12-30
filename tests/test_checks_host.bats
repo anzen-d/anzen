@@ -404,7 +404,7 @@ _conf() {
     PKG_STATE=installed APT_V=0 OS_FAMILY=debian _run packages; PKG_STATE=installed APT_V='' OS_FAMILY=debian _run packages
     [ "$(grep -c '^WARN	.*unattended-upgrades installed but not active' "$FINDINGS_FILE")" -eq 2 ]
     # dpkg-reconfigure would leave a file with "0" as it is
-    eval "$(grep -m1 'installed but not active' "$FINDINGS_FILE" | cut -f5 | sed "s|/etc/apt/apt.conf.d|$T|")"
+    eval "$(grep -m1 'installed but not active' "$FINDINGS_FILE" | cut -f5 | sed "s|/etc/apt/apt.conf.d|$T|g")"
     grep -qx 'APT::Periodic::Unattended-Upgrade "1";' "$T/20auto-upgrades"
     PKG_STATE=config-files APT_V=1 OS_FAMILY=debian _run packages; _has '^WARN	[^	]*	unattended-upgrades not installed'
 }
