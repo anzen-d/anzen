@@ -29,7 +29,8 @@ run_files_check() {
         if [[ $actual != *" root:"* ]] && [ -n "$actual" ]; then
             f_resource file "$file"
             f_evidence command "stat $file" "$actual"
-            fail "$file — $actual (expected owner root)"
+            expected+=" root"
+            fail "$file — $actual (expected $expected or stricter)"
             remedy "chown root $(_q "$file")"
             return
         fi

@@ -176,7 +176,7 @@ _sudo() {
     # shellcheck disable=SC2329
     find() { :; }
     ANZEN_MOUNTS=/dev/null run_files_check > /dev/null || true
-    _has 'FAIL	File Permissions	/etc/passwd — 644 bob:bob \(expected owner root\)	'
+    _has 'FAIL	File Permissions	/etc/passwd — 644 bob:bob \(expected 644 root or stricter\)	'
 }
 
 # ── kernel, modules ──────────────────────────────────────────────────────────
