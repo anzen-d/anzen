@@ -218,7 +218,7 @@ run_ssh_check() {
     _SSHD_T_CACHE=$(_priv sshd -T 2>/dev/null || true)
     local file_rc=0
     # No key is named "-": this reads all files and finds out if one is not readable
-    [ -n "$_SSHD_T_CACHE" ] || { _ssh_file_val "${ANZEN_SSHD_CONFIG:-/etc/ssh/sshd_config}" - ; file_rc=$?; }
+    [ -n "$_SSHD_T_CACHE" ] || _ssh_file_val "${ANZEN_SSHD_CONFIG:-/etc/ssh/sshd_config}" - || file_rc=$?
     if [ "$file_rc" -eq 2 ]; then
         # Without either source every setting would read as its default
         f_resource service "sshd${SSH_PORT:+:$SSH_PORT}"
