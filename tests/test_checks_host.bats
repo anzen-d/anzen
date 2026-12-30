@@ -439,6 +439,24 @@ _conf() {
     _hasnt '^WARN	[^	]*	Possible hardcoded secret'
 }
 
+@test "secrets: a password behind many other files is found, no OK for a part of the files" {
+    mkdir -p "$T/conf/a" "$T/conf/z"; export ANZEN_CONF_DIRS="$T/conf/a $T/conf/z"
+    local i; for i in $(seq 1 80); do echo "color=red" > "$T/conf/a/$i.conf"; done
+    printf 'db_password: "hunter2222"\n' > "$T/conf/z/my app.yaml"
+    _run secrets
+    _has 'hardcoded secret in: .*/z/my app.yaml'
+    : > "$FINDINGS_FILE"
+    ANZEN_CONF_CAP=50 _run secrets
+    _hasnt 'No obvious hardcoded secrets'; _has '^INFO	[^	]*	Secrets searched only in the first 50 files'
+}
+
+@test "files: an unknown SUID program in /usr/local/bin is not part of the system" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/checks/files.sh"
+    [[ ! /usr/local/bin/oldtool =~ $_SYSTEM_PATHS && ! /usr/local/bin/oldtool =~ $_KNOWN_SUID ]]
+    [[ /usr/bin/fusermount3 =~ $_SYSTEM_PATHS && /usr/local/bin/sudo =~ $_KNOWN_SUID ]]
+}
+
 @test "secrets: an SSH host key that everybody can read is found" {
     # shellcheck disable=SC1091
     source "$ANZEN_DIR/lib/checks/secrets.sh"

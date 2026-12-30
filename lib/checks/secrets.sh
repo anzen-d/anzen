@@ -16,10 +16,11 @@ _key_files() {
                      -o -path "*/ca-trust" -o -path "*/ca-certificates" \) -prune -o )
     local roots=(/home /root "${ANZEN_ETC:-/etc}" /opt /srv)
     # One walk: by-name matches print directly, .pem/.key go to batched grep
+    # No brackets around -exec ... {} +: the find of BusyBox then never runs it
     find -H "${roots[@]}" -xdev "${skip[@]}" -type f -perm /027 \
-        \( \( -name "id_rsa" -o -name "id_ecdsa" -o -name "id_ed25519" -o -name "*.p12" \) -print \
-        -o \( -name "*.pem" -o -name "*.key" -o -name "ssh_host_*_key" \) \
-        -exec grep -lE -- '-----BEGIN ([A-Z]+ )?PRIVATE KEY-----' {} + \) 2>/dev/null
+        \( -name "id_rsa" -o -name "id_ecdsa" -o -name "id_ed25519" -o -name "*.p12" \) -print \
+        -o -type f -perm /027 \( -name "*.pem" -o -name "*.key" -o -name "ssh_host_*_key" \) \
+        -exec grep -lE -- '-----BEGIN ([A-Z]+ )?PRIVATE KEY-----' {} + 2>/dev/null
 }
 
 run_secrets_check() {
@@ -91,14 +92,20 @@ run_secrets_check() {
     done
 
     # Hardcoded secrets in config files
-    local secret_count=0 files_seen=0
+    # One quick search over all files first: the slow tests below read only files
+    # with such a word. The old limit of 50 files was used up by /etc alone
+    local secret_count=0 conf_files cut=false
+    local conf_cap=${ANZEN_CONF_CAP:-5000}   # for tests
+    conf_files=$(find ${ANZEN_CONF_DIRS:-/etc /opt /srv /var/www} -xdev -type f \
+        \( -name "*.conf" -o -name "*.cfg" -o -name "*.ini" -o -name "*.yml" -o -name "*.yaml" -o -name "*.env" \) \
+        ! -path "*/\.*" 2>/dev/null | head -n "$conf_cap")
+    [ "$(grep -c . <<< "$conf_files")" -lt "$conf_cap" ] || cut=true
     # \s has no meaning inside brackets: [^\s] was "no backslash and no s"
     local secret_patterns='(password|secret|api_key|token)\s*=\s*[^$[:space:]][^[:space:]]{3,}|AWS_SECRET'
     # YAML: only a key at the start of a line, without variables, tags and sops values
     local yaml_pattern='^[[:space:]-]*["'\'']?[a-z0-9_.-]*(password|secret|api_key|token)["'\'']?[[:space:]]*:[[:space:]]+["'\'']?[^][:space:]"'\''$!{<>|&*#[][^[:space:]]{3,}[[:space:]]*(#.*)?$'
     local yaml_plain=':[[:space:]]+["'\'']?((true|false|null|none)["'\'']?[[:space:]]*(#.*)?$|ENC\[|/|[^[:space:]]*password["'\'']?$)'
     while IFS= read -r f; do
-        files_seen=$((files_seen+1))
         [ -f "$f" ] || continue
         # Skip binary files
         if command -v file &>/dev/null; then
@@ -114,13 +121,14 @@ run_secrets_check() {
             f_evidence_redacted file "$f"
             warn "Possible hardcoded secret in: $f"
             secret_count=$((secret_count+1))
-            [ "$secret_count" -ge 5 ] && break
+            [ "$secret_count" -ge 5 ] && { cut=true; break; }
         fi
-    done < <(find ${ANZEN_CONF_DIRS:-/etc /opt /srv /var/www} -xdev -type f \
-        \( -name "*.conf" -o -name "*.cfg" -o -name "*.ini" -o -name "*.yml" -o -name "*.yaml" -o -name "*.env" \) \
-        ! -path "*/\.*" 2>/dev/null | head -50)
-    [ "$files_seen" -lt 50 ] && [ "$secret_count" -lt 5 ] || f_cut secrets.files.hardcoded
-    [ "$secret_count" -eq 0 ] && ok "No obvious hardcoded secrets in config files"
+    done < <([ -z "$conf_files" ] || tr '\n' '\0' <<< "$conf_files" | xargs -0 grep -liE 'password|secret|api_key|token' 2>/dev/null)
+    ! $cut || f_cut secrets.files.hardcoded
+    if [ "$secret_count" -eq 0 ]; then
+        if $cut; then info "Secrets searched only in the first $conf_cap files with settings"
+        else ok "No obvious hardcoded secrets in config files"; fi
+    fi
 
     # SSH agent socket
     if [ -n "${SSH_AUTH_SOCK:-}" ] && [ -S "${SSH_AUTH_SOCK:-}" ]; then

@@ -9,7 +9,7 @@ _KNOWN_SUID="/(s?bin|lib|lib64|libexec)/(.*/)?(ping$|ping6$|sudo$|sudoedit$|moun
 # Programs that no distribution ships with the SUID bit: with it, each of them gives
 # any user a root shell or root's files
 _NEVER_SUID='/(bash|dash|zsh|ksh|fish|env|find|vim?|vim\.[a-z]+|nano|less|more|cp|mv|dd|cat|tee|tar|sed|[gm]?awk|python[0-9.]*|perl[0-9.]*|ruby[0-9.]*|php[0-9.]*|node|lua[0-9.]*|gdb|strace|nmap|systemctl|chmod|chown)$'
-_SYSTEM_PATHS="^/(bin|sbin|usr/bin|usr/sbin|usr/lib|usr/lib64|usr/libexec|usr/lib/openssh|usr/lib/ssh|usr/local/bin|snap|opt/homebrew)/"
+_SYSTEM_PATHS="^/(bin|sbin|usr/bin|usr/sbin|usr/lib|usr/lib64|usr/libexec|usr/lib/openssh|usr/lib/ssh|snap|opt/homebrew)/"
 # Exclude SUID bits inside container image layers (overlay/volumes — not live filesystem)
 _CONTAINER_PATHS="containers/storage/overlay|/var/lib/docker/overlay|/var/lib/lxc|/var/lib/containerd/|/k3s/agent/containerd/"
 

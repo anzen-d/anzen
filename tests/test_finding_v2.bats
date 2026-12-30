@@ -324,7 +324,8 @@ custom_conf() {
     n=10; [ "$(cuts secrets)" = "secrets.files.env secrets.files.hardcoded secrets.keys.permissions " ]
     for ((i = 1; i <= 50; i++)); do echo "nothing" > "$dir/f$i"; done
     n=9;  [[ "$(cuts secrets)" != *hardcoded* ]]
-    n=50; [[ "$(cuts secrets)" == *hardcoded* ]]        # nothing found among the first 50
+    n=50; [[ "$(cuts secrets)" != *hardcoded* ]]
+    n=50; [[ "$(ANZEN_CONF_CAP=50 cuts secrets)" == *hardcoded* ]]   # nothing found among the first 50
     n=9;  [ -z "$(cuts systemd_hardening)" ]
     n=10; [ "$(cuts systemd_hardening)" = "systemd.service.root_user " ]
     n=20; [ "$(cuts systemd_hardening)" = "systemd.service.root_user systemd.service.sandbox " ]
