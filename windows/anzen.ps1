@@ -438,25 +438,34 @@ function Invoke-FirewallCheck {
 
     # Enabled inbound allow rules with no port, program or remote-address
     # limit open the whole host, whatever the default action says
-    $rules = @(Get-NetFirewallRule -Direction Inbound -Action Allow -Enabled True -ErrorAction SilentlyContinue)
-    if (-not $rules) { Info 'Inbound allow rules of the firewall unavailable' -Status error; return }
-    $ports = @{}; foreach ($f in @(Get-NetFirewallPortFilter -All -ErrorAction SilentlyContinue)) { $ports[$f.InstanceID] = $f }
-    $addrs = @{}; foreach ($f in @(Get-NetFirewallAddressFilter -All -ErrorAction SilentlyContinue)) { $addrs[$f.InstanceID] = $f }
-    $apps = @{};  foreach ($f in @(Get-NetFirewallApplicationFilter -All -ErrorAction SilentlyContinue)) { $apps[$f.InstanceID] = $f }
-    $any = 0
-    foreach ($r in $rules) {
-        $pf = $ports[$r.Name]; $af = $addrs[$r.Name]; $ap = $apps[$r.Name]
-        if (-not ($pf -and $af -and $ap)) { continue }
-        if ("$($pf.Protocol)" -eq 'Any' -and "$($af.RemoteAddress)" -eq 'Any' -and "$($ap.Program)" -eq 'Any') {
-            $any++
-            Resource 'firewall_rule' $r.Name
-            Evidence 'Get-NetFirewallRule' 'Direction=Inbound Action=Allow Protocol=Any RemoteAddress=Any Program=Any'
-            Warn "Firewall rule '$($r.DisplayName)' allows any inbound traffic" "Disable-NetFirewallRule -Name $(ConvertTo-PsLiteral $r.Name)"
+    $all = 0; $any = 0; $unread = 0
+    # The local rules, then those of Group Policy, which the default store does not have
+    foreach ($store in 'PersistentStore', 'RSOP') {
+        try { $rules = @(Get-NetFirewallRule -PolicyStore $store -Direction Inbound -Action Allow -Enabled True -ErrorAction SilentlyContinue) } catch { $rules = @() }
+        if (-not $rules) {
+            if ($store -eq 'RSOP') { break }
+            Info 'Inbound allow rules of the firewall unavailable' -Status error; continue
+        }
+        $all += $rules.Count
+        $ports = @{}; foreach ($f in @(Get-NetFirewallPortFilter -All -PolicyStore $store -ErrorAction SilentlyContinue)) { $ports[$f.InstanceID] = $f }
+        $addrs = @{}; foreach ($f in @(Get-NetFirewallAddressFilter -All -PolicyStore $store -ErrorAction SilentlyContinue)) { $addrs[$f.InstanceID] = $f }
+        $apps = @{};  foreach ($f in @(Get-NetFirewallApplicationFilter -All -PolicyStore $store -ErrorAction SilentlyContinue)) { $apps[$f.InstanceID] = $f }
+        foreach ($r in $rules) {
+            $pf = $ports[$r.Name]; $af = $addrs[$r.Name]; $ap = $apps[$r.Name]
+            if (-not ($pf -and $af -and $ap)) { $unread++; continue }
+            if ("$($pf.Protocol)" -eq 'Any' -and "$($af.RemoteAddress)" -eq 'Any' -and "$($ap.Program)" -eq 'Any') {
+                $any++
+                Resource 'firewall_rule' $r.Name
+                Evidence 'Get-NetFirewallRule' "PolicyStore=$store Direction=Inbound Action=Allow Protocol=Any RemoteAddress=Any Program=Any"
+                Warn "Firewall rule '$($r.DisplayName)' allows any inbound traffic" $(if ($store -eq 'RSOP') { '# the rule comes from Group Policy: limit or remove it in its GPO' }
+                    else { "Disable-NetFirewallRule -Name $(ConvertTo-PsLiteral $r.Name)" })
+            }
         }
     }
-    # Without the filters no rule was compared
-    $st = if ($ports.Count -and $addrs.Count -and $apps.Count) { '' } else { 'error' }
-    if (-not $any) { Ok "No inbound rule allows any traffic ($($rules.Count) allow rules)" -Status $st }
+    if (-not $all -or $any) { return }
+    # A rule without its filters was not compared
+    if ($unread) { Evidence 'Get-NetFirewallRule' "no filters found for $unread of $all rules" }
+    Ok "No inbound rule allows any traffic ($all allow rules)" -Status $(if ($unread) { 'error' } else { '' })
 }
 
 function Invoke-AccountsCheck {

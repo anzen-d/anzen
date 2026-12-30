@@ -177,9 +177,9 @@ Describe 'New Windows checks' {
     }
     It 'flags inbound rules that allow any traffic' {
         Mock Get-NetFirewallProfile { [pscustomobject]@{ Name = 'Domain'; Enabled = $true; DefaultInboundAction = 'Block' } }
-        Mock Get-NetFirewallRule { @(
+        Mock Get-NetFirewallRule { if ("$args $(Get-Variable PolicyStore -ValueOnly -ErrorAction SilentlyContinue)" -notmatch 'RSOP') { @(
             [pscustomobject]@{ Name = 'open-all'; DisplayName = "Bob's test" },
-            [pscustomobject]@{ Name = 'rdp'; DisplayName = 'Remote Desktop' }) }
+            [pscustomobject]@{ Name = 'rdp'; DisplayName = 'Remote Desktop' }) } }
         Mock Get-NetFirewallPortFilter { @(
             [pscustomobject]@{ InstanceID = 'open-all'; Protocol = 'Any' },
             [pscustomobject]@{ InstanceID = 'rdp'; Protocol = 'TCP' }) }
@@ -729,5 +729,26 @@ Describe 'Windows variants' {
         Invoke-FirewallCheck 6>$null
         $script:Findings[0].message | Should -Be 'Firewall profile Domain disabled'
         $script:Findings[0].level | Should -Be 'FAIL'
+    }
+    It 'finds an open firewall rule that comes from Group Policy' {
+        Mock Get-NetFirewallProfile { [pscustomobject]@{ Name = 'Domain'; Enabled = 'True'; DefaultInboundAction = 'Block' } }
+        Mock Get-NetFirewallRule { if ("$args $(Get-Variable PolicyStore -ValueOnly -ErrorAction SilentlyContinue)" -match 'RSOP') { [pscustomobject]@{ Name = 'gpo'; DisplayName = 'Management' } }
+            else { [pscustomobject]@{ Name = 'local'; DisplayName = 'Local' } } }
+        Mock Get-NetFirewallPortFilter { [pscustomobject]@{ InstanceID = 'gpo'; Protocol = 'Any' }; [pscustomobject]@{ InstanceID = 'local'; Protocol = 'TCP' } }
+        Mock Get-NetFirewallAddressFilter { [pscustomobject]@{ InstanceID = 'gpo'; RemoteAddress = 'Any' }; [pscustomobject]@{ InstanceID = 'local'; RemoteAddress = 'Any' } }
+        Mock Get-NetFirewallApplicationFilter { [pscustomobject]@{ InstanceID = 'gpo'; Program = 'Any' }; [pscustomobject]@{ InstanceID = 'local'; Program = 'Any' } }
+        Invoke-FirewallCheck 6>$null
+        $w = @($script:Findings | Where-Object level -eq 'WARN')
+        $w.message | Should -Be "Firewall rule 'Management' allows any inbound traffic"
+        $w[0].remedy | Should -Match '^# .*GPO'
+    }
+    It 'does not pass the firewall rules when one rule has no filters' {
+        Mock Get-NetFirewallProfile { [pscustomobject]@{ Name = 'Domain'; Enabled = 'True'; DefaultInboundAction = 'Block' } }
+        Mock Get-NetFirewallRule { if ("$args $(Get-Variable PolicyStore -ValueOnly -ErrorAction SilentlyContinue)" -notmatch 'RSOP') { [pscustomobject]@{ Name = 'a'; DisplayName = 'a' }; [pscustomobject]@{ Name = 'b'; DisplayName = 'b' } } }
+        Mock Get-NetFirewallPortFilter { [pscustomobject]@{ InstanceID = 'a'; Protocol = 'TCP' } }
+        Mock Get-NetFirewallAddressFilter { [pscustomobject]@{ InstanceID = 'a'; RemoteAddress = 'Any' } }
+        Mock Get-NetFirewallApplicationFilter { [pscustomobject]@{ InstanceID = 'a'; Program = 'Any' } }
+        Invoke-FirewallCheck 6>$null
+        ($script:Findings | Where-Object message -eq 'No inbound rule allows any traffic (2 allow rules)').status | Should -Be 'error'
     }
 }
