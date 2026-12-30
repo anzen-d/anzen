@@ -242,3 +242,56 @@ _sshole() {
     SSHOLE_SCAN_CONTAINERS=false CVER=9.7_p1-r5 CPW=yes _oci_sshole_checks docker > /dev/null
     [ ! -s "$FINDINGS_FILE" ]
 }
+
+# ── sshd -T does not work: the files are read ────────────────────────────────
+
+# _from_files — run the module on $BATS_TEST_TMPDIR/sshd_config
+_from_files() {
+    # shellcheck disable=SC2329
+    sshd() { return 1; }
+    _priv() { "$@"; }
+    ANZEN_SSHD_CONFIG="$BATS_TEST_TMPDIR/sshd_config" run_ssh_check > /dev/null
+}
+
+@test "ssh files: the first value wins, Include counts where it stands, Match does not count" {
+    local d="$BATS_TEST_TMPDIR"
+    printf 'PermitRootLogin yes\nPermitEmptyPasswords=yes\n' > "$d/10.conf"
+    printf 'PermitRootLogin no\nMatch User bob\n  X11Forwarding no\n' > "$d/50.conf"
+    printf '# x\nInclude "%s/*.conf"\nPermitRootLogin no\nX11Forwarding yes\nMatch User backup\n    PasswordAuthentication no\n' "$d" > "$d/sshd_config"
+    _from_files
+    grep -q "^FAIL	SSH Configuration	PermitRootLogin: yes" "$FINDINGS_FILE"
+    grep -q "^FAIL	SSH Configuration	PermitEmptyPasswords: yes" "$FINDINGS_FILE"
+    grep -q "^WARN	SSH Configuration	X11Forwarding: yes" "$FINDINGS_FILE"
+    grep -q "^WARN	SSH Configuration	PasswordAuthentication: yes" "$FINDINGS_FILE"
+}
+
+@test "ssh files: OpenSSH defaults are used for what is not set" {
+    printf 'Port 2222\nInclude %s/sshd_config\n' "$BATS_TEST_TMPDIR" > "$BATS_TEST_TMPDIR/sshd_config"
+    _from_files
+    grep -q "^OK	SSH Configuration	PermitRootLogin: prohibit-password" "$FINDINGS_FILE"
+    grep -q "^OK	SSH Configuration	UseDNS: no" "$FINDINGS_FILE"
+}
+
+@test "ssh files: times with a unit do not stop the audit" {
+    printf 'LoginGraceTime 2m\nClientAliveInterval 1h30m\n' > "$BATS_TEST_TMPDIR/sshd_config"
+    _from_files
+    grep -q "^WARN	SSH Configuration	LoginGraceTime: 120s" "$FINDINGS_FILE"
+    grep -q "^WARN	SSH Configuration	ClientAliveInterval: 5400s" "$FINDINGS_FILE"
+    grep -q "AllowUsers/AllowGroups not set" "$FINDINGS_FILE"
+}
+
+@test "ssh files: a drop-in that cannot be read is an error, not the defaults" {
+    printf 'Include %s/d/*.conf\nPasswordAuthentication no\n' "$BATS_TEST_TMPDIR" > "$BATS_TEST_TMPDIR/sshd_config"
+    # shellcheck disable=SC2329
+    [() { if [[ "$1 $2" == "-r $BATS_TEST_TMPDIR/d/50.conf" ]]; then return 1; fi; builtin [ "$@"; }
+    mkdir "$BATS_TEST_TMPDIR/d"; echo 'PasswordAuthentication yes' > "$BATS_TEST_TMPDIR/d/50.conf"
+    _from_files
+    unset -f [
+    grep -q "^WARN	SSH Configuration	Could not read the SSH settings" "$FINDINGS_FILE"
+    ! grep -q "PasswordAuthentication: no" "$FINDINGS_FILE"
+}
+
+@test "ssh: LoginGraceTime 0 has no limit and is a WARN" {
+    _check "logingracetime 0"
+    grep -q "^WARN	SSH Configuration	LoginGraceTime: 0" "$FINDINGS_FILE"
+}
