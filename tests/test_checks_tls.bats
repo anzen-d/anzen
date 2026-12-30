@@ -33,7 +33,7 @@ _serve() {
     _cert 5; _serve 127.0.0.2
     ss() { printf 'h\nLISTEN 0 0 127.0.0.2:8443 0.0.0.0:*\n'; }
     find() { :; }
-    run_tls_check >/dev/null
+    run_tls_check >/dev/null || true
     grep -qE $'^FAIL\t.*TLS cert on port 8443 expires in [45]d' "$FINDINGS_FILE"
 }
 
@@ -44,7 +44,7 @@ _serve() {
 s=socket.create_server(("127.0.0.1",8443)); time.sleep(120)' & SRV=$!
     for _ in $(seq 100); do (: < /dev/tcp/127.0.0.1/8443) 2>/dev/null && break; sleep 0.2; done
     local start=$SECONDS
-    run_tls_check >/dev/null
+    run_tls_check >/dev/null || true
     [ $((SECONDS - start)) -lt 60 ]
 }
 
@@ -57,7 +57,7 @@ s=socket.create_server(("127.0.0.1",8443)); time.sleep(120)' & SRV=$!
         | grep "Cipher is" | grep -qv NONE || skip "this OpenSSL has no TLS 1.0"
     kill "$SRV"; wait "$SRV" 2>/dev/null || true
     _serve 127.0.0.1 -cipher DEFAULT@SECLEVEL=0 -no_ssl3
-    run_tls_check >/dev/null
+    run_tls_check >/dev/null || true
     grep -q $'^FAIL\t.*TLSv1.0 accepted on port 8443' "$FINDINGS_FILE"
 }
 
@@ -68,7 +68,7 @@ s=socket.create_server(("127.0.0.1",8443)); time.sleep(120)' & SRV=$!
     ss() { :; }
     _cert 90; cp "$T/c" "$a/cert1.pem"; _cert 5; cp "$T/c" "$a/cert2.pem"
     ln -s ../../archive/example.com/cert2.pem "$l/cert.pem"
-    run_tls_check >/dev/null
+    run_tls_check >/dev/null || true
     rm -r /etc/letsencrypt
     # The path is the one of earlier versions, and so is the ID
     grep -qE $'^FAIL\t.*Certificate expires in [45]d: /etc/letsencrypt/archive/example.com/cert2.pem' "$FINDINGS_FILE"
@@ -81,6 +81,6 @@ s=socket.create_server(("127.0.0.1",8443)); time.sleep(120)' & SRV=$!
     _cert 5; _serve 127.0.0.1
     ss() { printf 'h\nLISTEN 0 0 127.0.0.1:8443 0.0.0.0:*\n'; }
     find() { :; }
-    run_tls_check >/dev/null
+    run_tls_check >/dev/null || true
     grep -qE $'^FAIL\t.*TLS cert on port 8443 expires in [45]d' "$FINDINGS_FILE"
 }
