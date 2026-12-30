@@ -564,3 +564,11 @@ S
     [[ "$output" == *"[FAIL] Launch daemon com.example.loose runs a program non-root users can change: $t/bin/loose.sh"* ]]
     [[ "$output" != *"com.example.tight"* ]]
 }
+
+@test "macos: the last accepted risk counts without a newline after it" {
+    mac --check=filevault --json --output="$BATS_TEST_TMPDIR/a.json"
+    printf '%s 2999-01-01 test Mac' "$(grep -oE 'filevault-[0-9a-f]{8}' "$BATS_TEST_TMPDIR/a.json" | head -1)" > "$BATS_TEST_TMPDIR/accept"
+    mac --check=filevault --accept="$BATS_TEST_TMPDIR/accept"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[accepted until 2999-01-01: test Mac]"* ]]
+}

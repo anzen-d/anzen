@@ -136,7 +136,7 @@ if [ "${ANZEN_SOURCE_ONLY:-}" = 1 ]; then return 0 2>/dev/null || exit 0; fi
 # ── Accepted risks ───────────────────────────────────────────────────────────
 ACCEPTED=""   # "ID<TAB>UNTIL<TAB>REASON" lines
 if [ -f "$ACCEPT_FILE" ]; then
-    while read -r id until reason; do
+    while read -r id until reason || [ -n "$id" ]; do   # last line without a newline
         case $id in ''|\#*) continue ;; esac
         case $until in
             [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ACCEPTED="$ACCEPTED$id	$until	${reason:-no reason given}
