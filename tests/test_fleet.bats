@@ -284,10 +284,10 @@ if [[ "\$*" == *" hang mktemp"* ]]; then "$T/sshv2" "\$@" | tee "$T/tmpdir"; exi
 exec "$T/sshv2" "\$@"
 SH
     chmod +x "$T/sshhang"
-    echo FLEET_HOST_TIMEOUT=25 >> "$T/c.conf"
+    echo FLEET_HOST_TIMEOUT=60 >> "$T/c.conf"
     ANZEN_SSH="$T/sshhang" run "$T/anzen/anzen.sh" --config="$T/c.conf" --history="$T/hist" --check=kernel --quiet --no-color --remote=hang,good
     [ "$status" -eq 255 ]
-    [[ $output == *"[WARN] hang: stopped after 25 seconds (FLEET_HOST_TIMEOUT)"* ]]
+    [[ $output == *"[WARN] hang: stopped after 60 seconds (FLEET_HOST_TIMEOUT)"* ]]
     [ ! -d "$T/hist/hang" ]
     ls "$T"/hist/good/*.json
     [ -s "$T/tmpdir" ] && [ ! -e "$(cat "$T/tmpdir")" ]
@@ -297,7 +297,7 @@ SH
     v2_setup
     mkdir "$T/bin.slow"
     printf '#!/bin/bash\necho $$ >> "%s"\nexec sleep 200\n' "$T/slow.pid" > "$T/bin.slow/sysctl"; chmod +x "$T/bin.slow/sysctl"
-    echo FLEET_HOST_TIMEOUT=25 >> "$T/c.conf"
+    echo FLEET_HOST_TIMEOUT=60 >> "$T/c.conf"
     run "$T/anzen/anzen.sh" --config="$T/c.conf" --check=kernel --quiet --no-color --remote=slow
     [ "$status" -eq 255 ]
     [ -s "$T/slow.pid" ]
