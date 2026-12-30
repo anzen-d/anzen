@@ -13,11 +13,23 @@ _history_host_dir() {
     echo "$1/${host%%.*}"
 }
 
-# history_latest DIR [HOST] — newest history file for the host, empty if none
-history_latest() {
-    local d; d=$(_history_host_dir "$1" "${2:-}")
-    ls -1 "$d"/*.json 2>/dev/null | sort | tail -1
+_history_hostname() { sed -n '/^  "hostname": "/{s/^  "hostname": "\(.*\)",\{0,1\}$/\1/p;q;}' "$1"; }
+
+# _history_files DIR [HOST] — history files of the host, newest first. Hosts
+# with one short name share a directory: web.example.com does not get the files
+# of web.example.net. A file that has only the short name can be of either
+_history_files() {
+    local d f n host=${2:-$(_hostname)}
+    d=$(_history_host_dir "$1" "$host")
+    ls -1 "$d"/*.json 2>/dev/null | sort -r | while IFS= read -r f; do
+        n=$(_history_hostname "$f")
+        case $n in ''|"$host"|"${host%%.*}") ;; *) [ "$host" = "${n%%.*}" ] || continue ;; esac
+        printf '%s\n' "$f" || break
+    done
 }
+
+# history_latest DIR [HOST] — newest history file for the host, empty if none
+history_latest() { local f; IFS= read -r f < <(_history_files "$@" 2>/dev/null); [ -z "$f" ] || printf '%s\n' "$f"; }
 
 # _history_fail_entries FILE — "ID<TAB>MESSAGE" for each FAIL in a JSON report
 _history_fail_entries() {
@@ -60,7 +72,7 @@ history_store() {
     # HISTORY_KEEP=0 keeps everything ("head -n -0" would list every run)
     local keep="${HISTORY_KEEP:-52}"
     [ "$keep" -gt 0 ] 2>/dev/null && \
-        ls -1 "$d"/*.json 2>/dev/null | sort | head -n "-$keep" | xargs -r rm -f --
+        _history_files "$1" "$2" | tail -n "+$((10#$keep + 1))" | tr '\n' '\0' | xargs -0 -r rm -f --
     echo "$out"
 }
 
@@ -116,16 +128,22 @@ _dashboard_run_obj() {
 
 # _dashboard_runs DIR — JS array literal: one object per history file with
 # host, date, summary and sections; findings only for each host's two newest
+# (by the hostname in the file: two hosts can share a directory)
 _dashboard_runs() {
-    local dir=$1 host_dir f first=true n i files obj
+    local dir=$1 host_dir f first=true n i files obj host full
     printf '['
     for host_dir in "$dir"/*/; do
         [ -d "$host_dir" ] || continue
         mapfile -t files < <(ls -1 "$host_dir"*.json 2>/dev/null | sort)
-        n=${#files[@]}
+        n=${#files[@]}; full=()
+        local -A seen=()
+        for (( i = n - 1; i >= 0; i-- )); do
+            host="h $(_history_hostname "${files[$i]}")"
+            [ "${seen["$host"]:-}" = xx ] || { full[i]=1; seen["$host"]+=x; }
+        done
         for (( i = 0; i < n; i++ )); do
             f=${files[$i]}
-            obj=$(_dashboard_run_obj "$f" "$(( i >= n - 2 ))") || {
+            obj=$(_dashboard_run_obj "$f" "${full[i]:-0}") || {
                 echo "[WARN] Dashboard: skipping $f (not an anzen report)" >&2
                 continue
             }

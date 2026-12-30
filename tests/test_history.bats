@@ -149,3 +149,34 @@ JSON
     generate_dashboard "$ANZEN_DIR/docs/demo/history" "$HIST/demo.html" 2>"$HIST/err"
     [ ! -s "$HIST/err" ]
 }
+
+# _run_of HOSTNAME DATE — store a run of a host with one FAIL "on HOSTNAME"
+_run_of() {
+    : > "$FINDINGS_FILE"; section "SSH"; fail "problem on $1"
+    generate_json_report "$HIST/r.json"
+    sed -i "s/^  \"hostname\": .*/  \"hostname\": \"$1\",/; s/^  \"date\": .*/  \"date\": \"$2\",/" "$HIST/r.json"
+    history_store "$HIST" "$1" "$HIST/r.json" >/dev/null
+}
+
+@test "two hosts with one short name: own previous run, own retention, own findings on the dashboard" {
+    HISTORY_KEEP=2
+    local i
+    _run_of web.example.com 2026-01-01T00:00:00Z
+    for i in 2 3 4; do _run_of web.example.net 2026-01-0${i}T00:00:00Z; done
+    [ "$(ls "$HIST"/web/*.json | wc -l)" -eq 3 ]
+    grep -q 'web.example.com' "$(history_latest "$HIST" web.example.com)"
+    grep -q 'web.example.net' "$(history_latest "$HIST" web.example.net)"
+    [ -z "$(history_latest "$HIST" web.example.org)" ]
+    # Runs from before the domain was known still count
+    _run_of web 2026-01-05T00:00:00Z
+    grep -q '"hostname": "web"' "$(history_latest "$HIST" web.example.org)"
+    rm -f "$HIST/r.json"
+    generate_dashboard "$HIST" "$HIST/index.html"
+    grep '"hostname": "web.example.com"' "$HIST/index.html" | grep -q '"message": "problem on web.example.com"'
+}
+
+@test "retention works in a history directory with spaces and quotes" {
+    HISTORY_KEEP=1; HIST="$HIST/a b's"; mkdir -p "$HIST"
+    _run_of web 2026-01-01T00:00:00Z; _run_of web 2026-01-02T00:00:00Z
+    [ "$(ls "$HIST"/web/*.json | wc -l)" -eq 1 ]
+}

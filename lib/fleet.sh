@@ -251,6 +251,7 @@ run_fleet() {
     IFS=',' read -ra list <<< "$hosts"
 
     local h worst=0 rc work json name prev new nf score ext dest base suffix n
+    local hist_name hist_json names=$'\n'
     local _FLEET_DEADLINE=0 _FLEET_V2_IDS=$'\n' limit=${FLEET_HOST_TIMEOUT:-7200}
     if [[ ! $limit =~ ^[1-9][0-9]{0,6}$ ]]; then
         echo "[WARN] FLEET_HOST_TIMEOUT must be a number of seconds, using 7200" >&2
@@ -285,12 +286,21 @@ run_fleet() {
             nf=$(sed -n 's/^  "summary": {"fail": \([0-9]*\),.*/\1/p' "$json")
             score=$(sed -n 's/.*"score": \([0-9]*\)}.*/\1/p' "$json" | head -1)
             new=""
+            # A second host with this hostname must not continue the history of
+            # the first: it goes under the name it has in --remote
+            hist_name=$name hist_json=$json
+            if [[ $names == *$'\n'"$name"$'\n'* && ${h#*@} != "$name" ]]; then
+                hist_name=${h#*@} hist_json="$work/history.json"
+                sed 's/^  "hostname": .*/  "hostname": "'"$hist_name"'",/' "$json" > "$hist_json"
+                echo "[WARN] $h: another host reported the same hostname, its name in history and alerts is $hist_name" >&2
+            fi
+            names+="$name"$'\n'
             # PARTIAL_RUN (anzen.sh): --check runs stay out of history and alerts
             if [ -n "${HISTORY_DIR:-}" ] && ! ${PARTIAL_RUN:-false}; then
-                prev=$(history_latest "$HISTORY_DIR" "$name")
-                [ -n "$prev" ] && new=$(history_new_fails_json "$prev" "$json")
-                history_store "$HISTORY_DIR" "$name" "$json" >/dev/null && \
-                    echo -e "${BOLD}${CYAN}  History   : $(history_latest "$HISTORY_DIR" "$name")${NC}"
+                prev=$(history_latest "$HISTORY_DIR" "$hist_name")
+                [ -n "$prev" ] && new=$(history_new_fails_json "$prev" "$hist_json")
+                history_store "$HISTORY_DIR" "$hist_name" "$hist_json" >/dev/null && \
+                    echo -e "${BOLD}${CYAN}  History   : $(history_latest "$HISTORY_DIR" "$hist_name")${NC}"
             fi
             # Requested reports: --output (one host; extension swapped when several
             # formats) or reports/anzen_<host>_<ts>.<ext>
@@ -330,7 +340,7 @@ run_fleet() {
                 fi
                 cp "$work/out.$ext" "$dest" && echo -e "${BOLD}${CYAN}  Report    : $dest${NC}"
             done
-            ${PARTIAL_RUN:-false} || notify_run "${nf:-0}" "${score:-0}" "$new" "$name"
+            ${PARTIAL_RUN:-false} || notify_run "${nf:-0}" "${score:-0}" "$new" "$hist_name"
         fi
         rm -rf "$work"
         case "$rc" in

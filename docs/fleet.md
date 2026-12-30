@@ -30,8 +30,9 @@ installation needed. Give one host or a comma-separated fleet:
   with the next host. The audit may still run on the slow one.
 - A report over 20 MB is not saved, with a `[WARN]` line.
 - Two hosts with the same short name get numbered files
-  (`anzen_web_<timestamp>-1.json`). Their history is still one directory, so
-  give hosts different names.
+  (`anzen_web_<timestamp>-1.json`). Their history is one directory, but each is
+  compared only with its own runs (by the full hostname). When two hosts report
+  exactly the same hostname, the second one is stored under its `--remote` name.
 
 Schedule a fleet next to the local audit — each keeps its own cron line:
 

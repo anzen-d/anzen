@@ -265,6 +265,16 @@ PY
     ls "$T"/anzen/reports/anzen_web_*-1.html
 }
 
+@test "fleet: two hosts with exactly one hostname keep two histories" {
+    v2_setup
+    echo web > "$T/a1.name"; echo web > "$T/b1.name"
+    run "$T/anzen/anzen.sh" --config="$T/c.conf" --history="$T/hist" --check=kernel --quiet --no-color --remote=a1,b1
+    [[ $output == *"[WARN] b1: another host reported the same hostname, its name in history and alerts is b1"* ]]
+    grep -q '^  "hostname": "web",' "$T"/hist/web/*.json
+    grep -q '^  "hostname": "b1",' "$T"/hist/b1/*.json
+    [ "$(ls "$T"/hist/*/*.json | wc -l)" -eq 2 ]
+}
+
 @test "fleet: a host that hangs is stopped, the next one still runs" {
     v2_setup
     cat > "$T/sshhang" <<SH
