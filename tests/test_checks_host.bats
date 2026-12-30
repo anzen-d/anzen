@@ -425,3 +425,26 @@ _conf() {
     dnf() { [ "$1" != repolist ] || echo 'No repositories available'; }
     OS_FAMILY=rhel _run packages; _hasnt 'All packages up to date'; _has '^WARN	[^	]*	Could not check for package updates'
 }
+
+@test "secrets: values with an s and YAML values are found, variables are not" {
+    mkdir "$T/conf"; export ANZEN_CONF_DIRS="$T/conf"
+    printf '[db]\npassword=sssss\n' > "$T/conf/a.ini"
+    printf 'db:\n  password: hunter2222\n' > "$T/conf/b.yml"
+    _run secrets
+    _has 'hardcoded secret in: .*/a.ini'; _has 'hardcoded secret in: .*/b.yml'
+    rm "$T"/conf/*; : > "$FINDINGS_FILE"
+    printf 'password = $DB_PASSWORD\n' > "$T/conf/a.ini"
+    printf 'password: ${DB}\ntoken: "{{ vault_token }}"\nsecret: !vault |\nuse_password: false\npassword: ENC[AES256,x]\nforgot_password: "Forgot your password?"\nclient_secret: /run/secrets/x\n' > "$T/conf/b.yml"
+    _run secrets
+    _hasnt '^WARN	[^	]*	Possible hardcoded secret'
+}
+
+@test "secrets: an SSH host key that everybody can read is found" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/lib/checks/secrets.sh"
+    mkdir -p "$T/etc/ssh"; printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\nMIIE\n' > "$T/etc/ssh/ssh_host_ed25519_key"
+    chmod 644 "$T/etc/ssh/ssh_host_ed25519_key"
+    _key_files | grep -qx "$T/etc/ssh/ssh_host_ed25519_key"
+    chmod 600 "$T/etc/ssh/ssh_host_ed25519_key"
+    ! grep -q ssh_host < <(_key_files) || false
+}
