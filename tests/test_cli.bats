@@ -219,3 +219,31 @@ _custom() {
     run "$OUT_DIR/anzen/anzen.sh" --check=site_x
     [[ "$output" == *"from anzen.conf"* ]]
 }
+
+@test "--schedule: keeps other fleets, passes --offline on, refuses a bad time, reports a failed crontab" {
+    mkdir "$OUT_DIR/bin"
+    cat > "$OUT_DIR/bin/crontab" <<SH
+#!/bin/sh
+[ -e "$OUT_DIR/broken" ] && exit 1
+if [ "\$1" = -l ]; then cat "$OUT_DIR/tab" 2>/dev/null; else cat > "$OUT_DIR/tab.new"; mv "$OUT_DIR/tab.new" "$OUT_DIR/tab"; fi
+SH
+    chmod +x "$OUT_DIR/bin/crontab"; PATH="$OUT_DIR/bin:$PATH"
+    "$ANZEN_DIR/anzen.sh" --remote=web1,web2 --schedule=daily
+    "$ANZEN_DIR/anzen.sh" --remote=localhost --schedule=daily
+    "$ANZEN_DIR/anzen.sh" --remote=web1 --schedule=daily
+    "$ANZEN_DIR/anzen.sh" --schedule=weekly:04:30 --offline --history="$OUT_DIR/a%b"
+    [ "$(grep -c anzen.sh "$OUT_DIR/tab")" -eq 4 ]
+    grep -q '^30 04 \* \* 1 .* --offline 2>&1 | logger -t anzen # anzen:local$' "$OUT_DIR/tab"
+    grep -qF 'a\%b' "$OUT_DIR/tab"
+    "$ANZEN_DIR/anzen.sh" --remote=web1 --schedule=daily:07:00
+    [ "$(grep -c anzen.sh "$OUT_DIR/tab")" -eq 4 ]
+    local t
+    for t in daily:25:00 daily:7 daily:07:60 hourly; do
+        run "$ANZEN_DIR/anzen.sh" --schedule=$t
+        [ "$status" -eq 1 ] && [[ "$output" == *"Invalid schedule"* ]]
+    done
+    [ "$(grep -c anzen.sh "$OUT_DIR/tab")" -eq 4 ]
+    touch "$OUT_DIR/broken"
+    run "$ANZEN_DIR/anzen.sh" --schedule=daily
+    [ "$status" -eq 1 ] && [[ "$output" == *"nothing is scheduled"* ]]
+}

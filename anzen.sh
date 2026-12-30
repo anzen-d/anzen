@@ -226,12 +226,13 @@ fi
 # ── Schedule mode ─────────────────────────────────────────────────────────────
 if [ -n "$SCHEDULE" ]; then
     SCHED_FREQ="${SCHEDULE%%:*}"
-    SCHED_TIME="${SCHEDULE#*:}"
-    if [[ "$SCHED_TIME" != "$SCHED_FREQ" ]] && [[ "$SCHED_TIME" =~ ^([0-9]{1,2}):([0-9]{2})$ ]]; then
+    if [ "$SCHEDULE" = "$SCHED_FREQ" ]; then
+        CRON_HOUR=6; CRON_MIN=0
+    elif [[ "${SCHEDULE#*:}" =~ ^([01]?[0-9]|2[0-3]):([0-5][0-9])$ ]]; then
         CRON_HOUR="${BASH_REMATCH[1]}"
         CRON_MIN="${BASH_REMATCH[2]}"
     else
-        CRON_HOUR=6; CRON_MIN=0
+        SCHED_FREQ=invalid
     fi
     case "$SCHED_FREQ" in
         daily)   CRON_TIME="$CRON_MIN $CRON_HOUR * * *" ;;
@@ -244,16 +245,28 @@ if [ -n "$SCHEDULE" ]; then
     [ -n "$HISTORY_ARG" ] && _cfg+=" --history=$(printf '%q' "$(realpath -m "$HISTORY_ARG")")"
     $PARALLEL && _cfg+=" --parallel"
     [ -n "$REMOTE_HOST" ] && _cfg+=" --remote=$(printf '%q' "$REMOTE_HOST")"
+    # What else was asked for: --offline above all, without it the job uses the network
+    for arg in "$@"; do
+        case $arg in
+            --offline|--strict|--html|--json-v2|--sarif|--csv|--check=*|--target=*|--wan|--resolve-to=*)
+                _cfg+=" $(printf '%q' "$arg")" ;;
+        esac
+    done
+    # cron ends the command at a bare %
+    _cfg=${_cfg//%/\\%}
     # One entry per target set: the local audit and each fleet keep their own line
     _mark="# anzen:${REMOTE_HOST:-local}"
     CRON_CMD="$CRON_TIME $ANZEN_DIR/anzen.sh --quiet --txt --json$_cfg 2>&1 | logger -t anzen $_mark"
     # Replace the entry with the same marker; for the local audit also drop a
     # legacy entry from before markers existed (anzen.sh, no "# anzen:" tag)
-    ( crontab -l 2>/dev/null | awk -v mark="$_mark" -v is_local="${REMOTE_HOST:+0}" '
-          index($0, mark) { next }
+    if ! ( crontab -l 2>/dev/null | awk -v mark="$_mark" -v is_local="${REMOTE_HOST:+0}" '
+          # At the end only: "web1" must not remove the entry of "web1,web2"
+          substr($0, length($0) - length(mark) + 1) == mark { next }
           is_local != "0" && /anzen\.sh/ && !/# anzen:/ { next }
           { print }'
-      echo "$CRON_CMD" ) | crontab -
+      echo "$CRON_CMD" ) | crontab -; then
+        echo "ERROR: crontab did not take the entry, nothing is scheduled: $CRON_CMD" >&2; exit 1
+    fi
     echo "Scheduled ($SCHEDULE): $CRON_CMD"
     exit 0
 fi

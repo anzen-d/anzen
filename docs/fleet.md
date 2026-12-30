@@ -200,7 +200,8 @@ sudo ./anzen.sh --config=/etc/anzen/anzen.conf --remote=root@pve,root@nas --sche
 ```
 
 The cron job runs `--quiet --txt --json` (plus `--config=`, `--history=`,
-`--parallel` and `--remote=` when given) and pipes output to `logger -t anzen`.
+`--parallel`, `--remote=`, `--offline`, `--strict`, `--check=`, the pentest
+target options and more report formats when given) and pipes output to `logger -t anzen`.
 Each entry is tagged `# anzen:local` or `# anzen:<hosts>`: re-scheduling
 replaces only the entry with the same target. Combine with `HISTORY_DIR`,
 `NOTIFY_ON=regression` and `HEARTBEAT_URL` (see
