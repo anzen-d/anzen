@@ -41,3 +41,20 @@ _run() { : > "$FINDINGS_FILE"; run_network2_check > /dev/null; }
     grep -qF 'Service listening on all interfaces: [::]:9000' "$FINDINGS_FILE"
     [ "$(grep -c 'listening on all interfaces: ' "$FINDINGS_FILE")" -eq 2 ]
 }
+
+@test "network2: an interface that does not forward accepts ICMP redirects with all=0" {
+    net_ipv4_conf_all_accept_redirects=0
+    _conf eth0 accept_redirects 0; _conf eth0 forwarding 0; _conf eth1 accept_redirects 1; _conf eth1 forwarding 0; _conf default accept_redirects 1
+    _run
+    grep -q $'^WARN\t.*ICMP redirects accepted\t' "$FINDINGS_FILE"
+    _conf eth1 forwarding 1; _run
+    grep -q $'^OK\t.*ICMP redirects disabled' "$FINDINGS_FILE"
+}
+
+@test "network2: reverse path filtering set per interface, as systemd does, is on" {
+    net_ipv4_conf_all_rp_filter=0
+    _conf lo rp_filter 0; _conf eth0 rp_filter 2; _conf eth1 rp_filter 1; _run
+    grep -q $'^OK\t.*Reverse path filtering enabled' "$FINDINGS_FILE"
+    _conf eth1 rp_filter 0; _run
+    grep -q $'^WARN\t.*Reverse path filtering disabled' "$FINDINGS_FILE"
+}

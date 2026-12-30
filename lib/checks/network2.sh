@@ -6,6 +6,17 @@
 # _net2_seen KEY VALUE — resource and evidence of a finding about a sysctl
 _net2_seen() { f_resource sysctl "$1"; f_evidence command "sysctl -n $1" "${2:-not readable}"; }
 
+# _net2_conf KEY — "INTERFACE VALUE" of net.ipv4.conf.*.KEY for each real
+# interface: the kernel combines it with the value of "all"
+_net2_conf() {
+    local f i
+    for f in "${ANZEN_PROC:-/proc}"/sys/net/ipv4/conf/*/"$1"; do
+        [ -r "$f" ] || continue
+        i=${f%/*}; i=${i##*/}
+        case $i in all|default|lo) ;; *) echo "$i $(cat "$f")" ;; esac
+    done
+}
+
 run_network2_check() {
     section "Network (Advanced)"
 
@@ -92,12 +103,20 @@ run_network2_check() {
     fi
 
     # ICMP redirect acceptance
-    local icmp_redir
+    local icmp_redir redir_if
     icmp_redir=$(_sysctl net.ipv4.conf.all.accept_redirects 2>/dev/null)
     if [ "${icmp_redir:-1}" -ne 0 ]; then
         _net2_seen net.ipv4.conf.all.accept_redirects "$icmp_redir"
         warn "ICMP redirects accepted"
         remedy "sysctl -w net.ipv4.conf.all.accept_redirects=0 && echo 'net.ipv4.conf.all.accept_redirects=0' >> /etc/sysctl.d/99-anzen-hardening.conf"
+    elif redir_if=$(_net2_conf accept_redirects | awk '$2 != 0 { print $1 }' | while read -r i; do
+                        [ "$(cat "${ANZEN_PROC:-/proc}/sys/net/ipv4/conf/$i/forwarding" 2>/dev/null)" = 1 ] || echo "$i"
+                    done | head -1); [ -n "$redir_if" ]; then
+        # An interface that does not forward accepts them with "all" at 0 as well
+        f_resource interface "$redir_if"
+        f_evidence command "sysctl -n net.ipv4.conf.$redir_if.accept_redirects" "not 0, with forwarding off"
+        warn "ICMP redirects accepted"
+        remedy "for f in /proc/sys/net/ipv4/conf/*/accept_redirects; do echo 0 > \"\$f\"; done && printf '%s\\n' net.ipv4.conf.all.accept_redirects=0 net.ipv4.conf.default.accept_redirects=0 >> /etc/sysctl.d/99-anzen-hardening.conf"
     else
         _net2_seen net.ipv4.conf.all.accept_redirects "$icmp_redir"
         ok "ICMP redirects disabled"
@@ -106,6 +125,10 @@ run_network2_check() {
     # Reverse path filtering
     local rp_filter
     rp_filter=$(_sysctl net.ipv4.conf.all.rp_filter 2>/dev/null)
+    # The higher of "all" and the interface counts, and systemd sets only the
+    # interfaces: with "all" at 0 the lowest of them is the answer
+    [ "${rp_filter:-0}" -ne 0 ] || rp_filter=$(_net2_conf rp_filter | awk '{ print $2 }' | sort -n | head -1)
+    rp_filter=${rp_filter:-0}
     if [ "${rp_filter:-0}" -eq 0 ]; then
         _net2_seen net.ipv4.conf.all.rp_filter "$rp_filter"
         warn "Reverse path filtering disabled"
