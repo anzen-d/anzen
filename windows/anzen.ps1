@@ -556,7 +556,7 @@ function Invoke-BitLockerCheck {
     Resource 'disk' $v.MountPoint
     Evidence 'Get-BitLockerVolume' "ProtectionStatus=$($v.ProtectionStatus) EncryptionMethod=$($v.EncryptionMethod)"
     if ($v.ProtectionStatus -eq 'On') { Ok "System drive $($v.MountPoint) encrypted ($($v.EncryptionMethod))" }
-    else { Warn "System drive $($v.MountPoint) not protected by BitLocker" "Enable-BitLocker -MountPoint $env:SystemDrive -TpmProtector"; return }
+    else { Warn "System drive $($v.MountPoint) not protected by BitLocker" "Add-BitLockerKeyProtector -MountPoint $env:SystemDrive -RecoveryPasswordProtector; Enable-BitLocker -MountPoint $env:SystemDrive -TpmProtector  # save the recovery password outside this computer first: without it a TPM or firmware change locks the data out"; return }
     # Without a recovery password a TPM reset, firmware update or board swap locks the data out
     $types = @($v | Select-Object -ExpandProperty KeyProtector -ErrorAction SilentlyContinue |
         ForEach-Object { "$($_ | Select-Object -ExpandProperty KeyProtectorType -ErrorAction SilentlyContinue)" })

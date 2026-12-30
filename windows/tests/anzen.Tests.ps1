@@ -804,4 +804,9 @@ Describe 'Windows variants' {
         $new.Count | Should -Be 3
         foreach ($m in $new) { $text | Should -Match ([regex]::Escape("if (-not (Test-Path $($m.Groups[1].Value))) { $($m.Value)")) }
     }
+    It 'adds a recovery password before it turns BitLocker on' {
+        Mock Get-BitLockerVolume { [pscustomobject]@{ MountPoint = 'C:'; ProtectionStatus = 'Off'; EncryptionMethod = 'None'; KeyProtector = @() } }
+        Invoke-BitLockerCheck 6>$null
+        $script:Findings[0].remedy | Should -Match '^Add-BitLockerKeyProtector .*-RecoveryPasswordProtector; Enable-BitLocker .*  # save the recovery password'
+    }
 }
