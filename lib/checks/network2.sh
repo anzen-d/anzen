@@ -116,7 +116,7 @@ run_network2_check() {
         f_resource interface "$redir_if"
         f_evidence command "sysctl -n net.ipv4.conf.$redir_if.accept_redirects" "not 0, with forwarding off"
         warn "ICMP redirects accepted"
-        remedy "for f in /proc/sys/net/ipv4/conf/*/accept_redirects; do echo 0 > \"\$f\"; done && printf '%s\\n' net.ipv4.conf.all.accept_redirects=0 net.ipv4.conf.default.accept_redirects=0 >> /etc/sysctl.d/99-anzen-hardening.conf"
+        remedy "echo 0 | tee /proc/sys/net/ipv4/conf/*/accept_redirects >/dev/null && echo 'net.ipv4.conf.all.accept_redirects=0' >> /etc/sysctl.d/99-anzen-hardening.conf && echo 'net.ipv4.conf.default.accept_redirects=0' >> /etc/sysctl.d/99-anzen-hardening.conf"
     else
         _net2_seen net.ipv4.conf.all.accept_redirects "$icmp_redir"
         ok "ICMP redirects disabled"
