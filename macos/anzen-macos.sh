@@ -502,7 +502,7 @@ _sshd_value() {
 
 check_ssh() {
     section "SSH Configuration"
-    local cfg="$SSHD_DIR/sshd_config" v f sockets unread=""
+    local cfg="$SSHD_DIR/sshd_config" v f kbd sockets unread=""
     sockets=$(netstat -an -p tcp 2>/dev/null)
     if ! printf '%s\n' "$sockets" | awk '$NF == "LISTEN"' | grep -qE '[.:]22 '; then
         if [ -n "$sockets" ]; then f_status not_applicable; else f_status error; fi
@@ -520,10 +520,16 @@ check_ssh() {
         *) ok "Root login over SSH not allowed (${v:-default})" ;;
     esac
     v=$(_sshd_value passwordauthentication)
+    # With PAM (Apple's 100-macos.conf) keyboard-interactive asks for the same password
+    if [ "$v" = no ] && [ "$(_sshd_value usepam)" = yes ]; then
+        kbd=$(_sshd_value kbdinteractiveauthentication)
+        [ -n "$kbd" ] || kbd=$(_sshd_value challengeresponseauthentication)   # its old name
+        [ "$kbd" = no ] || v="PasswordAuthentication no, KbdInteractiveAuthentication ${kbd:-yes (default)}, UsePAM yes"
+    fi
     _ssh_details "$v" "$unread"
     case $v in
         no) ok "SSH password authentication disabled" ;;
-        *)  warn "SSH password authentication enabled — prefer keys" "echo 'PasswordAuthentication no' | sudo tee -a /etc/ssh/sshd_config.d/100-anzen.conf" ;;
+        *)  warn "SSH password authentication enabled — prefer keys" "echo 'PasswordAuthentication no' | sudo tee -a /etc/ssh/sshd_config.d/100-anzen.conf; echo 'KbdInteractiveAuthentication no' | sudo tee -a /etc/ssh/sshd_config.d/100-anzen.conf  # first check that you can log in with a key" ;;
     esac
 }
 

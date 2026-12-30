@@ -510,3 +510,19 @@ S
     mac --check=ssh
     [[ "$output" == *"[FAIL] PermitRootLogin yes"* ]]
 }
+
+@test "macos: SSH still takes passwords through keyboard-interactive and PAM" {
+    local d="$BATS_TEST_TMPDIR/ssh-kbd"
+    mkdir -p "$d/sshd_config.d"
+    export ANZEN_SSHD_DIR="$d"
+    echo '# empty' > "$d/sshd_config"
+    echo 'UsePAM yes' > "$d/sshd_config.d/100-macos.conf"
+    echo 'PasswordAuthentication no' > "$d/sshd_config.d/100-anzen.conf"
+    V2="$BATS_TEST_TMPDIR/kbd.json"
+    mac --check=ssh --json-v2 --output="$V2"
+    [[ "$output" == *"[WARN] SSH password authentication enabled"* ]]
+    [[ "$(v2_finding 'ssh.daemon.password_authentication')" == *'KbdInteractiveAuthentication yes (default), UsePAM yes'* ]]
+    echo 'KbdInteractiveAuthentication no' >> "$d/sshd_config.d/100-anzen.conf"
+    mac --check=ssh
+    [[ "$output" == *"[ OK ] SSH password authentication disabled"* ]]
+}
