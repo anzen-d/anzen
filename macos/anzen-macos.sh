@@ -574,12 +574,27 @@ _plist_program() {
     plutil -extract Program raw -o - "$1" 2>/dev/null || plutil -extract ProgramArguments.0 raw -o - "$1" 2>/dev/null
 }
 
+# _plist_script PLIST PROGRAM — the script a job gives to a shell or an interpreter:
+# the first argument that is a file
+_plist_script() {
+    local i a
+    case ${2##*/} in sh|bash|zsh|dash|ksh|csh|tcsh|env|python|python[23]*|perl|perl5*|ruby|osascript|node) ;; *) return 0 ;; esac
+    for i in 1 2 3 4 5; do
+        a=$(plutil -extract "ProgramArguments.$i" raw -o - "$1" 2>/dev/null) || return 0
+        if [ "${a#/}" != "$a" ] && [ -f "$a" ]; then
+            # "env /bin/sh script": the interpreter is an argument too
+            case ${a##*/} in sh|bash|zsh|dash|ksh|csh|tcsh|python|python[23]*|perl|perl5*|ruby|osascript|node) continue ;; esac
+            printf '%s\n' "$a"; return 0
+        fi
+    done
+}
+
 # Launch daemons run as root and launch agents as every user who logs in:
 # anything a normal user can change there is a privilege escalation, and an
 # unsigned program is worth a look (common malware persistence)
 check_launchd() {
     section "Launch Agents & Daemons"
-    local dir p kind label prog out n=0 bad=0 unread=""
+    local dir p f kind label prog out n=0 bad=0 unread=""
     # Without root the folders of other users are left out by the glob below
     for dir in "$USERS_DIR"/*; do
         [ -d "$dir" ] || continue
@@ -600,11 +615,12 @@ check_launchd() {
                     fail "$kind plist writable by non-root users: $p" "sudo chown root:wheel $(_q "$p") && sudo chmod 644 $(_q "$p")"
                     bad=$((bad + 1))
                 fi
-                if [ -n "$prog" ] && [ -f "$prog" ] && _unsafe_perms "$prog"; then
-                    f_resource file "$prog"; f_evidence file "$prog" "owner and mode: $(_owner_mode "$prog")"
-                    fail "$kind $label runs a program non-root users can change: $prog" "sudo chown root:wheel $(_q "$prog") && sudo chmod go-w $(_q "$prog")"
+                for f in "$prog" "$(_plist_script "$p" "$prog")"; do
+                    [ -n "$f" ] && [ -f "$f" ] && _unsafe_perms "$f" || continue
+                    f_resource file "$f"; f_evidence file "$f" "owner and mode: $(_owner_mode "$f")"
+                    fail "$kind $label runs a program non-root users can change: $f" "sudo chown root:wheel $(_q "$f") && sudo chmod go-w $(_q "$f")"
                     bad=$((bad + 1))
-                fi
+                done
             fi
             if [ -n "$prog" ] && [ -f "$prog" ] && ! out=$(codesign -v "$prog" 2>&1); then
                 [ -r "$prog" ] || f_status error

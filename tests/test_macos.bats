@@ -551,3 +551,16 @@ S
     [[ "$output" == *"[FAIL] Launch daemon com.example.open runs a program non-root users can change: $t/bin/link-open"* ]]
     [[ "$output" != *"com.example.closed"* ]]
 }
+
+@test "macos: a launch daemon that starts a shell script is judged by the script" {
+    local t="$BATS_TEST_TMPDIR" d="$BATS_TEST_TMPDIR/LaunchDaemons"
+    mkdir -p "$d" "$t/bin"
+    printf '#!/bin/sh\n' > "$t/bin/bash"; printf 'x\n' > "$t/bin/loose.sh"; printf 'x\n' > "$t/bin/tight.sh"
+    chmod 755 "$t/bin/bash" "$t/bin/tight.sh"; chmod 777 "$t/bin/loose.sh"
+    printf 'ProgramArguments.0=%s\nProgramArguments.1=-e\nProgramArguments.2=%s\n' "$t/bin/bash" "$t/bin/loose.sh" > "$d/com.example.loose.plist"
+    printf 'ProgramArguments.0=%s\nProgramArguments.1=%s\n' "$t/bin/bash" "$t/bin/tight.sh" > "$d/com.example.tight.plist"
+    chmod 644 "$d"/*.plist
+    ANZEN_LAUNCHD_DIRS="$d" ANZEN_ROOT_UID="$(id -u)" mac --check=launchd
+    [[ "$output" == *"[FAIL] Launch daemon com.example.loose runs a program non-root users can change: $t/bin/loose.sh"* ]]
+    [[ "$output" != *"com.example.tight"* ]]
+}
