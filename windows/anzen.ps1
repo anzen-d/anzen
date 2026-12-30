@@ -453,6 +453,9 @@ function Invoke-FirewallCheck {
         foreach ($r in $rules) {
             $pf = $ports[$r.Name]; $af = $addrs[$r.Name]; $ap = $apps[$r.Name]
             if (-not ($pf -and $af -and $ap)) { $unread++; continue }
+            # A rule for one Store app names its package and leaves the program at Any
+            $package = "$($ap | Select-Object -ExpandProperty Package -ErrorAction SilentlyContinue)"
+            if ($package -and $package -ne 'Any') { continue }
             if ("$($pf.Protocol)" -eq 'Any' -and "$($af.RemoteAddress)" -eq 'Any' -and "$($ap.Program)" -eq 'Any') {
                 $any++
                 Resource 'firewall_rule' $r.Name

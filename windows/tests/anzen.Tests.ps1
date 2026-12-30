@@ -751,4 +751,14 @@ Describe 'Windows variants' {
         Invoke-FirewallCheck 6>$null
         ($script:Findings | Where-Object message -eq 'No inbound rule allows any traffic (2 allow rules)').status | Should -Be 'error'
     }
+    It 'does not flag the firewall rules of Store apps' {
+        Mock Get-NetFirewallProfile { [pscustomobject]@{ Name = 'Domain'; Enabled = 'True'; DefaultInboundAction = 'Block' } }
+        Mock Get-NetFirewallRule { if ("$args $(Get-Variable PolicyStore -ValueOnly -ErrorAction SilentlyContinue)" -notmatch 'RSOP') { [pscustomobject]@{ Name = 'app'; DisplayName = 'Photos' } } }
+        Mock Get-NetFirewallPortFilter { [pscustomobject]@{ InstanceID = 'app'; Protocol = 'Any' } }
+        Mock Get-NetFirewallAddressFilter { [pscustomobject]@{ InstanceID = 'app'; RemoteAddress = 'Any' } }
+        Mock Get-NetFirewallApplicationFilter { [pscustomobject]@{ InstanceID = 'app'; Program = 'Any'; Package = 'S-1-15-2-1-2-3-4-5-6-7' } }
+        Invoke-FirewallCheck 6>$null
+        @($script:Findings | Where-Object level -eq 'WARN').Count | Should -Be 0
+        ($script:Findings | Where-Object message -like 'No inbound rule*').status | Should -Be 'pass'
+    }
 }
