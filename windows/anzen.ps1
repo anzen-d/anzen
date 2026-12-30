@@ -1051,6 +1051,11 @@ function Get-TaskScriptPath([string]$Exe, [string]$Arguments) {
     return $null
 }
 
+# Name of a well-known account in the language of this Windows, or ''
+function Get-SidName([string]$Sid) {
+    try { return ([Security.Principal.SecurityIdentifier]::new($Sid)).Translate([Security.Principal.NTAccount]).Value } catch { return '' }
+}
+
 function Invoke-PrivEscCheck {
     Section 'Privilege Escalation'
     $bad = 0; $checked = 0; $script:Unreadable.Clear()
@@ -1071,9 +1076,10 @@ function Invoke-PrivEscCheck {
         $bad += Test-PrivilegedBinary "Service $($s.Name) runs as $account" $exe
     }
     if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
+        $system = Get-SidName 'S-1-5-18'   # for example "AUTORITE NT\Système"
         foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue)) {
             $uid = "$($t.Principal.UserId)"
-            $as = if ($uid -match '^(SYSTEM|NT AUTHORITY\\SYSTEM|S-1-5-18|LocalSystem)$') { 'as SYSTEM' }
+            $as = if ($uid -match '^(SYSTEM|NT AUTHORITY\\SYSTEM|S-1-5-18|LocalSystem)$' -or ($uid -and $uid -in $system, ($system -split '\\')[-1])) { 'as SYSTEM' }
                   elseif ("$($t.Principal.RunLevel)" -eq 'Highest') { 'elevated' } else { '' }
             if (-not $as) { continue }
             foreach ($a in @($t.Actions)) {

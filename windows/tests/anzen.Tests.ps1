@@ -829,4 +829,15 @@ Describe 'Windows variants' {
         Invoke-DefenderCheck 6>$null
         ($script:Findings | Where-Object message -eq 'Real-time protection disabled').level | Should -Be 'FAIL'
     }
+    It 'knows the SYSTEM account under its name in another language' {
+        Mock Get-CimInstance { }; Mock Get-Service { }; Mock Get-RegValue { $null }; Mock Test-Path { $true }
+        Mock Get-SidName { 'AUTORITE NT\Système' }
+        Mock Test-UserWritable { $Path -like '*open*' }
+        Mock Get-ScheduledTask { foreach ($u in 'Système', 'AUTORITE NT\Système', 'bob') { [pscustomobject]@{ TaskPath = '\'; TaskName = "t-$($u.Length)"
+            Principal = [pscustomobject]@{ UserId = $u; RunLevel = 'Limited' }; Actions = @([pscustomobject]@{ Execute = '/ops/open.exe'; Arguments = '' }) } } }
+        Invoke-PrivEscCheck 6>$null
+        @($script:Findings | Where-Object level -eq 'FAIL').message | Should -Be @(
+            'Scheduled task \t-7 runs as SYSTEM from a user-writable file: /ops/open.exe',
+            'Scheduled task \t-19 runs as SYSTEM from a user-writable file: /ops/open.exe')
+    }
 }
