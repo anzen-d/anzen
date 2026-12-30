@@ -249,3 +249,10 @@ _conf() {
     _has 'link/at .*	# a SUID or SGID program'
     _has 'link/tool .*	chown root:root '
 }
+
+@test "compiler: the remedy is advice, the names are not package names" {
+    # shellcheck disable=SC2329
+    gcc() { :; }
+    OS_FAMILY=debian _run compiler
+    _has 'Compiler/build tools found: .*gcc.*	# '
+}
