@@ -40,6 +40,8 @@ _image_remote_digest() {
     www=$(grep -i '^www-authenticate: bearer' <<< "$hdr")
     if [ -n "$www" ]; then
         realm=$(sed -nE 's/.*realm="([^"]+)".*/\1/p' <<< "$www")
+        # The registry chooses this address: no other scheme, and no curl option
+        [[ "$realm" == https://* ]] || return 0
         svc=$(sed -nE 's/.*service="([^"]+)".*/\1/p' <<< "$www")
         tok=$(curl -s -m 10 "$realm?service=$svc&scope=repository:$repo:pull" 2>/dev/null \
               | sed -nE 's/.*"(access_)?token" *: *"([^"]+)".*/\2/p' | head -1)
@@ -99,7 +101,10 @@ run_images_check() {
 
         # Age of the image the containers actually run
         created=$("$rt" image inspect --format '{{.Created}}' "$running" 2>/dev/null)
-        created=$(date -d "$created" +%s 2>/dev/null || echo 0)
+        # "2024-09-06T22:20:07.12Z", or "2024-09-06 22:20:07.12 +0000 UTC" from
+        # Podman: cut to what every date reads
+        created=${created:0:19}
+        created=$(date -u -d "${created/T/ }" +%s 2>/dev/null || echo 0)
         # Reproducible builds stamp 1970/1980: no usable build date
         if [ "$created" -gt 946684800 ]; then
             age=$(( (now - created) / 86400 ))
@@ -138,7 +143,7 @@ run_images_check() {
         f_evidence network "image registries" "no digest for $unknown image(s)"
         info "Upstream digest unknown for running images ($unknown): private or local image, or registry not reachable — not checked for updates"
     fi
-    if [ "$total" -gt 0 ] && [ $((stale + old + unpinned + newer)) -eq 0 ]; then
+    if [ "$total" -gt 0 ] && [ $((stale + old + unpinned + newer + unknown)) -eq 0 ]; then
         ok "$total running image(s): pinned, current and newer than $max_age days"
     else
         info "$total running image(s): $unpinned unpinned, $stale not recreated after pull, $old older than $max_age days, $newer with a newer upstream digest"

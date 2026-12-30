@@ -38,6 +38,21 @@ _tls_weak_cert() {
     fi
 }
 
+# _cert_epoch DATE — seconds of a date as openssl prints it ("Dec  5 22:20:07 2026
+# GMT"), which the date of BusyBox reads only with its format
+_cert_epoch() {
+    date -d "$1" +%s 2>/dev/null || date -u -D '%b %d %H:%M:%S %Y' -d "$1" +%s 2>/dev/null
+}
+
+# _tls_client PORT ARGS... — s_client to the address PORT listens on. With a time
+# limit: a port that accepts and says nothing would hold the audit for ever
+_tls_client() {
+    local port=$1 addr; shift
+    addr=$(_svc_probe_addr "$port")
+    case $addr in *:*) addr="[$addr]" ;; esac
+    echo Q | timeout 10 openssl s_client -connect "${addr:-127.0.0.1}:$port" "$@"
+}
+
 run_tls_check() {
     section "TLS Certificates"
 
@@ -60,10 +75,13 @@ run_tls_check() {
     local cert_files=()
     while IFS= read -r f; do
         cert_files+=("$f")
-    done < <(find /etc/ssl /etc/nginx /etc/apache2 /etc/letsencrypt /opt \
-        -type f \( -name "*.crt" -o -name "*.pem" -o -name "fullchain.pem" \) \
-        ! -name "*ca*" ! -name "*chain*" \
-        2>/dev/null | head -20)
+    # certbot keeps every old certificate in archive/ and links live/ to the
+    # current one: only that one counts
+    done < <({ for f in /etc/letsencrypt/live/*/cert.pem; do [ -e "$f" ] && readlink -f "$f"; done
+        find /etc/ssl /etc/nginx /etc/apache2 /etc/letsencrypt /opt \
+        -path /etc/letsencrypt/archive -prune -o -type f \( -name "*.crt" -o -name "*.pem" -o -name "fullchain.pem" \) \
+        ! -name "*ca*" ! -name "*chain*" -print \
+        2>/dev/null; } | head -20)
     [ "${#cert_files[@]}" -lt 20 ] || f_cut tls.certificate.expiry tls.certificate.weak_key tls.certificate.weak_signature tls.certificate.missing_san
 
     local checked=0
@@ -76,7 +94,7 @@ run_tls_check() {
         expiry=$(openssl x509 -in "$cert" -noout -enddate 2>/dev/null | cut -d= -f2-)
         [ -z "$expiry" ] && continue
         local expiry_epoch
-        expiry_epoch=$(date -d "$expiry" +%s 2>/dev/null) || continue
+        expiry_epoch=$(_cert_epoch "$expiry") || continue
         local now_epoch
         now_epoch=$(date +%s)
         local days_left=$(( (expiry_epoch - now_epoch) / 86400 ))
@@ -111,14 +129,13 @@ run_tls_check() {
     local tls_ports=""
     for port in $https_ports; do
         local expiry pem
-        pem=$(echo Q | openssl s_client -connect "127.0.0.1:$port" \
-            -servername localhost 2>/dev/null | openssl x509 2>/dev/null) || continue
+        pem=$(_tls_client "$port" -servername localhost 2>/dev/null | openssl x509 2>/dev/null) || continue
         expiry=$(echo "$pem" | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2-)
         [ -z "$expiry" ] && continue
         echo "$pem" | _tls_weak_cert "port $port"
         tls_ports+=" $port"
         local expiry_epoch
-        expiry_epoch=$(date -d "$expiry" +%s 2>/dev/null) || continue
+        expiry_epoch=$(_cert_epoch "$expiry") || continue
         local now_epoch
         now_epoch=$(date +%s)
         local days_left=$(( (expiry_epoch - now_epoch) / 86400 ))
@@ -149,8 +166,8 @@ run_tls_check() {
     # Weak protocols, only on ports that served a certificate above
     for port in $tls_ports; do
         local tls1_ok
-        tls1_ok=$(echo Q | openssl s_client -connect "127.0.0.1:$port" \
-            -tls1 2>&1 | grep "Cipher is" | grep -vc "(NONE)" || true)
+        # OpenSSL 3 offers TLS 1.0 only at security level 0
+        tls1_ok=$(_tls_client "$port" -tls1 -cipher 'DEFAULT@SECLEVEL=0' 2>&1 | grep "Cipher is" | grep -vc "(NONE)" || true)
         if [ "${tls1_ok:-0}" -gt 0 ]; then
             f_resource service "$port/tcp"
             f_evidence network "127.0.0.1:$port" "handshake with TLS 1.0 completed"

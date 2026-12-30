@@ -162,7 +162,7 @@ Container Images	older image than|newer image published|running image\(s\)|^upst
 Container Images	days old	container.images.age	low	Container image is old	-
 # ── Network and services ─────────────────────────────────────────────────────
 Firewall	ufw|firewall|nftables|iptables	network.firewall.active	high	No active firewall	-
-Open Ports & Services	^large number	network.ports.count	low	Many ports are open	-
+Open Ports & Services	^large number|^could not list the listening services	network.ports.count	low	Many ports are open	-
 Open Ports & Services	another service answers	network.ports.other_service	low	Well-known port used by another program	-
 Open Ports & Services	^high-risk port	network.ports.high_risk	high	High-risk service open to the network	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|2.1.22
 Open Ports & Services	^rpc portmapper	network.ports.rpcbind	low	RPC portmapper open to the network	CIS Ubuntu Linux 24.04 LTS Benchmark|1.0.0|2.1.12
@@ -211,7 +211,7 @@ Pentest.*HTTP Security Headers.*	permissions-policy	pentest.headers.permissions_
 Pentest.*(HTTP Security Headers.*|Clickjacking)	x-frame-options|clickjacking|frame-ancestors	pentest.headers.clickjacking	medium	Other sites can put the page in a frame	-
 Pentest.*HTTP Security Headers.*	missing (secure|httponly) flag	pentest.cookies.flags	medium	Cookie without the Secure or HttpOnly flag	-
 Pentest.*HTTP Security Headers.*	samesite	pentest.cookies.samesite	low	Cookie without the SameSite attribute	-
-Pentest.*Sensitive Paths	^secret content|^  ↳|^no sensitive content|^could not check sensitive paths	pentest.paths.secret	critical	Web server gives out a file with secrets	-
+Pentest.*Sensitive Paths	^secret content|^  ↳|^no sensitive content|^could not check (all )?sensitive paths	pentest.paths.secret	critical	Web server gives out a file with secrets	-
 Pentest.*Local HTTP Exposure	^exposed sensitive path	pentest.paths.secret_local	high	Local web service gives out a file with secrets	-
 Pentest.*(Sensitive Paths|Local HTTP Exposure)	access-controlled path|^redirect on	pentest.paths.restricted	low	Sensitive path exists behind a login or redirect	-
 Pentest.*(Sensitive Paths|Local HTTP Exposure)	no secrets (detected|found)	pentest.paths.exposed	medium	Sensitive path is reachable	-
@@ -359,7 +359,7 @@ Container Security	no memory limit	container.runtime.memory_limit	low	Container 
 # ── Plugins ──────────────────────────────────────────────────────────────────
 Backup Age	is not path:max_days	backup.settings.valid	low	Backup check setting is wrong	-
 Backup Age	backup	backup.files.age	high	Backup is missing or too old	-
-Nginx Proxy Manager	^no proxy hosts	npm.data.readable	low	Proxy hosts could not be read	-
+Nginx Proxy Manager	^no proxy hosts|^could not read all proxy host files	npm.data.readable	low	Proxy hosts could not be read	-
 Nginx Proxy Manager	access list|access control	npm.hosts.access_control	medium	Proxy host is open to everyone	-
 Nginx Proxy Manager	plain http only|force https	npm.hosts.https	medium	Proxy host allows plain HTTP	-
 Nginx Proxy Manager	admin ui	npm.admin.exposed	medium	Admin page is open to the network	-

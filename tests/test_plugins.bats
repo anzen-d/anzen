@@ -83,6 +83,24 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp" "${FINDINGS_FILE}.met
     grep -qE "^FAIL	.*Certificate of localhost:$port expires in [45] days" "$FINDINGS_FILE"
 }
 
+@test "cert_expiry: the date of BusyBox reads the dates of openssl" {
+    command -v busybox >/dev/null || skip "no BusyBox"
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/plugins/cert_expiry.sh"
+    openssl() { cat >/dev/null; echo "notAfter=Dec  5 22:20:07 2020 GMT"; }
+    date() { busybox date "$@"; }
+    CERT_EXPIRY_HOSTS=example.com run_cert_expiry_check > /dev/null
+    grep -q "^FAIL	.*Certificate of example.com:443 EXPIRED" "$FINDINGS_FILE"
+}
+
+@test "backup_age: a path that is a link to the folder of the backups" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/plugins/backup_age.sh"
+    mkdir -p "$T/real"; touch "$T/real/db.sql"; ln -s real "$T/latest"
+    BACKUP_AGE_PATHS="$T/latest:1" run_backup_age_check > /dev/null
+    grep -q "^OK	.*Newest backup in $T/latest is 0 hours old" "$FINDINGS_FILE"
+}
+
 _npm_host() {
     # _npm_host ID NAME BODY — write a proxy host file like NPM generates
     mkdir -p "$T/npm/nginx/proxy_host"
@@ -109,6 +127,30 @@ _npm_host() {
     grep -q "^WARN	.*noforce.lan.example does not force HTTPS" "$FINDINGS_FILE"
     grep -q "^INFO	.*7 proxy hosts, 1 public by NPM_PUBLIC_HOSTS, 2 without access control" "$FINDINGS_FILE"
     grep -q "^WARN	.*admin UI port 81" "$FINDINGS_FILE"
+}
+
+@test "nginx_proxy_manager: access control of one location is not that of the host" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/plugins/nginx_proxy_manager.sh"
+    ss() { :; }
+    local tls=$'listen 443 ssl;\n    include conf.d/include/force-ssl.conf;\n'
+    _npm_host 1 part.lan.example "$tls"$'  location /admin {\n    if ($x) { return 403; }\n    deny all;\n  }\n  location / {\n    include conf.d/include/proxy.conf;\n  }'
+    _npm_host 2 root.lan.example "$tls"$'  location ~* \\.css$ {\n    expires 1d;\n  }\n  location / {\n    deny all;\n  }'
+    NPM_DATA_DIR="$T/npm" run_nginx_proxy_manager_check > /dev/null
+    grep -q "^WARN	.*Proxy host part.lan.example has no access list" "$FINDINGS_FILE"
+    ! grep -q "root.lan.example has no access" "$FINDINGS_FILE" || false
+}
+
+@test "nginx_proxy_manager: a file that cannot be read is not an OK" {
+    # shellcheck disable=SC1091
+    source "$ANZEN_DIR/plugins/nginx_proxy_manager.sh"
+    ss() { :; }
+    _npm_host 1 acl.lan.example $'listen 443 ssl;\n    include conf.d/include/force-ssl.conf;\n  deny all;'
+    _npm_host 2 open.lan.example ""
+    _priv() { [[ "$*" != cat*/2.conf ]] || return 1; "$@"; }
+    NPM_DATA_DIR="$T/npm" run_nginx_proxy_manager_check > /dev/null
+    grep -q "^WARN	.*Could not read all proxy host files" "$FINDINGS_FILE"
+    ! grep -q "Every non-public proxy host" "$FINDINGS_FILE" || false
 }
 
 @test "nginx_proxy_manager: admin port 81 on a LAN address is not flagged" {

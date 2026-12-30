@@ -49,10 +49,12 @@ run_cert_expiry_check() {
                 -servername "$host" 2>/dev/null \
             | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2-)
         if [ -z "$end" ]; then
+            f_status error
             warn "No TLS certificate from $host:$port (unreachable or not TLS)"
             continue
         fi
-        end_epoch=$(date -d "$end" +%s 2>/dev/null) || continue
+        # The second form is for the date of BusyBox
+        end_epoch=$(date -d "$end" +%s 2>/dev/null || date -u -D '%b %d %H:%M:%S %Y' -d "$end" +%s 2>/dev/null) || continue
         days=$(( (end_epoch - $(date +%s)) / 86400 ))
         if [ "$days" -lt 0 ]; then
             fail "Certificate of $host:$port EXPIRED"

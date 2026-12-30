@@ -26,6 +26,14 @@ _npm_is_public() {
     return 1
 }
 
+# _npm_whole_host — a config without the locations other than "/": "deny all" for
+# /admin does not protect the rest of the host
+_npm_whole_host() {
+    awk '!skip && $1 == "location" && $0 !~ /^[[:space:]]*location[[:space:]]+(\^~[[:space:]]+)?\/[[:space:]]*\{/ { skip = 1; depth = 0 }
+         skip { s = $0; sub(/#.*/, "", s); depth += gsub(/\{/, "", s) - gsub(/\}/, "", s); if (depth <= 0) skip = 0; next }
+         { print }'
+}
+
 run_nginx_proxy_manager_check() {
     section "Nginx Proxy Manager"
 
@@ -40,16 +48,16 @@ run_nginx_proxy_manager_check() {
         return
     fi
 
-    local f conf name hosts=0 open=0 public=0
+    local f conf name hosts=0 open=0 public=0 unread=0
     while IFS= read -r f; do
-        conf=$(_priv cat "$f" 2>/dev/null) || continue
+        conf=$(_priv cat "$f" 2>/dev/null) || { unread=$((unread + 1)); continue; }
         # NPM writes "server_name a.example b.example;" — the first name labels the host
         name=$(echo "$conf" | awk '/^[[:space:]]*server_name/{gsub(";","");print $2; exit}')
         [ -n "$name" ] || continue
         hosts=$((hosts + 1))
         local id; id=$(basename "$f" .conf)
 
-        if ! grep -qE '^[[:space:]]*(deny all;|auth_basic[[:space:]]+[^o]|auth_request[[:space:]]|include[[:space:]].*(authelia|authentik|oauth2))' <<< "$conf"; then
+        if ! grep -qE '^[[:space:]]*(deny all;|auth_basic[[:space:]]+[^o]|auth_request[[:space:]]|include[[:space:]].*(authelia|authentik|oauth2))' < <(_npm_whole_host <<< "$conf"); then
             if _npm_is_public "$name"; then
                 public=$((public + 1))
             else
@@ -69,7 +77,13 @@ run_nginx_proxy_manager_check() {
     done < <(_priv find "$dir/nginx/proxy_host" -maxdepth 1 -name '*.conf' -type f 2>/dev/null | sort -V)
 
     info "NPM: $hosts proxy hosts, $public public by NPM_PUBLIC_HOSTS, $open without access control"
-    [ "$open" -eq 0 ] && ok "Every non-public proxy host has access control"
+    if [ "$unread" -gt 0 ]; then
+        f_status error
+        f_evidence command "cat $dir/nginx/proxy_host/*.conf" "$unread file(s) not readable"
+        warn "Could not read all proxy host files of Nginx Proxy Manager"
+    elif [ "$open" -eq 0 ]; then
+        ok "Every non-public proxy host has access control"
+    fi
 
     # The admin UI (port 81) should not be reachable from outside
     # A LAN address is fine; only wildcard binds reach every interface

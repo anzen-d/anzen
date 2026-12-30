@@ -99,3 +99,13 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
     ! grep -vE '^(#|$)' "$ANZEN_DIR/lib/data/ioc.tsv" \
         | grep -vE $'^(ip\t[0-9a-f.:]+|sha256\t[0-9a-f]{64})\t[a-z0-9-]+\t[^\t]+\thttps://[^\t]+$'
 }
+
+@test "compromise: a client with a mining-pool port as its source port is not a pool" {
+    [ "$EUID" -eq 0 ] || skip "needs root"
+    ss() { case "$*" in
+        *established*) printf '0 0 192.0.2.10:443 198.51.100.7:45700 users:(("nginx",pid=1,fd=1))\n0 0 192.0.2.10:50111 198.51.100.8:45700 users:(("x",pid=2,fd=1))\n' ;;
+        *) echo 'LISTEN 0 511 0.0.0.0:443 0.0.0.0:*' ;; esac; }
+    ANZEN_LD_SO_PRELOAD="$T/none" run_compromise_check || true
+    grep -q 'mining-pool port: 198.51.100.8:45700' "$FINDINGS_FILE"
+    ! grep -q '198.51.100.7:45700' "$FINDINGS_FILE" || false
+}

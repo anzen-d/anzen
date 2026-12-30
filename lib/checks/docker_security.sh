@@ -55,6 +55,11 @@ run_docker_security_check() {
         found_any=true
         info "Runtime detected: Kubernetes"
         _k8s_checks
+    elif command -v kubectl &>/dev/null && kubectl config current-context &>/dev/null; then
+        # A login that ran out, or a cluster that is off: not the same as no cluster
+        f_status error
+        f_evidence command "kubectl get --raw /version" "exit status not 0"
+        info "Kubernetes is configured for kubectl, but the cluster gave no answer — not checked"
     fi
 
     # ── Low-level runtimes (informational only) ───────────────────────────────

@@ -377,6 +377,7 @@ V1
 
 _network2() {
     _load network2
+    export ANZEN_PROC="$BATS_TEST_TMPDIR/none"   # not the interfaces of this host
     ip() { [ -z "${BROKEN:-}" ] || return 1
            case "$*" in *eth1*) echo '3: eth1: <BROADCAST,PROMISC,UP>' ;; *"link show") printf '2: eth0: <UP>\n3: eth1: <UP>\n4: wg0: <UP>\n' ;; esac; }
     ss() { [ -z "${BROKEN:-}" ] || return 1

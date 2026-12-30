@@ -20,11 +20,11 @@ case "$1" in
   ps) echo "c1 web" ;;
   inspect)
     case "$*" in
-      *cap=*) printf 'cap=CAP_SYS_ADMIN\npid=host\nipc=\nsec=seccomp=unconfined\nenv=PATH=/usr/bin\nenv=POSTGRES_PASSWORD=hunter2\nenv=DB_PASSWORD_FILE=/run/secrets/db\nenv=TOKENIZERS_PARALLELISM=false\nport=0.0.0.0 8080/tcp\nport=:: 8080/tcp\nport=127.0.0.1 9000/tcp\n' ;;
+      *cap=*) [ -z "${NOCFG:-}" ] || exit 1; printf 'cap=CAP_SYS_ADMIN\npid=host\nipc=\nsec=seccomp=unconfined\nenv=PATH=/usr/bin\nenv=POSTGRES_PASSWORD=hunter2\nenv=DB_PASSWORD_FILE=/run/secrets/db\nenv=TOKENIZERS_PARALLELISM=false\nport=0.0.0.0 8080/tcp\nport=:: 8080/tcp\nport=127.0.0.1 9000/tcp\n' ;;
       *Privileged*) echo false ;;
-      *Config.User*) echo app ;;
+      *Config.User*) echo "${CUSER:-app}" ;;
       *NetworkMode*) echo bridge ;;
-      *Mounts*) echo "" ;;
+      *Mounts*) echo "${MOUNTS:-}" ;;
       *Memory*) echo 268435456 ;;
     esac ;;
 esac
@@ -81,4 +81,40 @@ teardown() { rm -f "$FINDINGS_FILE" "${FINDINGS_FILE}.tmp"; }
     ! grep -q "CVE-2026-34040" "$FINDINGS_FILE" || false
     AUTHZ="opa-docker-authz" DVER="30.0.0" _oci_daemon_checks docker >/dev/null
     ! grep -q "CVE-2026-34040" "$FINDINGS_FILE"
+}
+
+@test "docker: a setting of daemon.json is read with its own value" {
+    [ -f /.dockerenv ] && [ "$EUID" -eq 0 ] && [ ! -e /etc/docker/daemon.json ] || skip "only in a container"
+    docker() { :; }
+    mkdir -p /etc/docker
+    echo '{"no-new-privileges":false,"live-restore":false,"userns-remap":"","ipv6":true}' > /etc/docker/daemon.json
+    _oci_daemon_checks docker >/dev/null || true
+    printf '{\n  "no-new-privileges" : true,\n  "live-restore":\n true, "userns-remap": "default" }\n' > /etc/docker/daemon.json
+    local bad; bad=$(cat "$FINDINGS_FILE"); : > "$FINDINGS_FILE"
+    _oci_daemon_checks docker >/dev/null || true
+    rm /etc/docker/daemon.json
+    [ "$(grep -c '^WARN.*\(no-new-privileges not set\|userns-remap not conf\|live-restore not en\)' <<< "$bad")" -eq 3 ]
+    [ "$(grep -c '^OK.*\(no-new-privileges=true\|remapping configured\|live-restore enabled\)' "$FINDINGS_FILE")" -eq 3 ]
+}
+
+@test "docker: user 0:0, root:root or 0:1000 is root, user 1000:0 is not" {
+    for u in 0:0 root:root 0:1000 :5; do
+        : > "$FINDINGS_FILE"; CUSER=$u _oci_container_checks docker >/dev/null
+        grep -q $'^WARN\t.*Running as root: web' "$FINDINGS_FILE"
+    done
+    : > "$FINDINGS_FILE"; CUSER=1000:0 _oci_container_checks docker >/dev/null
+    grep -q $'^OK\t.*No containers running as root' "$FINDINGS_FILE"
+}
+
+@test "docker: a mount of the host root or of /run is a sensitive path" {
+    MOUNTS='/srv/data|/|/var/run/|/dev|/lib/modules|' _oci_container_checks docker >/dev/null
+    grep -qF 'web mounts sensitive path: /  [CIS 5.5]' "$FINDINGS_FILE"
+    grep -qF 'web mounts sensitive path: /var/run  [CIS 5.5]' "$FINDINGS_FILE"
+    [ "$(grep -c 'mounts sensitive path' "$FINDINGS_FILE")" -eq 3 ]
+}
+
+@test "docker: settings that cannot be read are not an OK" {
+    NOCFG=1 _oci_container_checks docker >/dev/null
+    grep -q $'^WARN\t.*Could not check web: docker inspect failed' "$FINDINGS_FILE"
+    ! grep -q $'^OK\t' "$FINDINGS_FILE" || false
 }

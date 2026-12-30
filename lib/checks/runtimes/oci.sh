@@ -3,6 +3,10 @@
 # Copyright (C) 2026 The Anzen contributors
 # runtimes/oci.sh — Checks for OCI-compatible runtimes: Docker, Podman, nerdctl
 
+# _dj_has REGEX — true if /etc/docker/daemon.json holds REGEX, read without its
+# spaces and line breaks: "key":value, not a "true" that belongs to another key
+_dj_has() { grep -qE "$1" < <(tr -d '[:space:]' < /etc/docker/daemon.json 2>/dev/null); }
+
 _oci_daemon_checks() {
     local rt=$1
     case "$rt" in
@@ -25,7 +29,7 @@ _oci_daemon_checks() {
 
         local dj="/etc/docker/daemon.json"
         if [ -f "$dj" ]; then
-            if grep -q '"no-new-privileges".*true' "$dj" 2>/dev/null; then
+            if _dj_has '"no-new-privileges":true'; then
                 f_resource service docker
                 f_evidence file "$dj" "no-new-privileges is true"
                 ok "Docker: no-new-privileges=true  [CIS 2.18]"
@@ -35,7 +39,7 @@ _oci_daemon_checks() {
                 warn "Docker: no-new-privileges not set globally  [CIS 2.18]"
                 remedy "# Add to $dj: \"no-new-privileges\": true"
             fi
-            if grep -q '"userns-remap"' "$dj" 2>/dev/null; then
+            if _dj_has '"userns-remap":"[^"]'; then
                 f_resource service docker
                 f_evidence file "$dj" "userns-remap is set"
                 ok "Docker: user namespace remapping configured  [CIS 2.8]"
@@ -45,7 +49,7 @@ _oci_daemon_checks() {
                 warn "Docker: userns-remap not configured  [CIS 2.8]"
                 remedy "# Best on a new Docker installation: existing images and containers are hidden after it, and files in bind mounts belong to other user IDs. Add to $dj: \"userns-remap\": \"default\""
             fi
-            if grep -q '"live-restore".*true' "$dj" 2>/dev/null; then
+            if _dj_has '"live-restore":true'; then
                 f_resource service docker
                 f_evidence file "$dj" "live-restore is true"
                 ok "Docker: live-restore enabled"
@@ -164,7 +168,8 @@ _oci_container_checks() {
 
         local cuser
         cuser=$("$rt" inspect "$cid" --format '{{.Config.User}}' 2>/dev/null)
-        { [ -z "$cuser" ] || [ "$cuser" = "root" ] || [ "$cuser" = "0" ]; } && {
+        # "0:1000" is root as well: the part after the colon is the group
+        case ${cuser%%:*} in ""|root|0) true ;; *) false ;; esac && {
             f_resource container "$cname"
             f_evidence command "$rt inspect $cname" "Config.User=${cuser:-(empty)}"
             warn "[$rt] Running as root: $cname  [CIS 5.1]"
@@ -184,10 +189,11 @@ _oci_container_checks() {
         vols=$("$rt" inspect "$cid" --format '{{range .Mounts}}{{.Source}}|{{end}}' 2>/dev/null)
         IFS='|' read -ra volarr <<< "$vols"
         for vol in "${volarr[@]}"; do
-            vol="${vol%/}"
+            [ "$vol" = / ] || vol="${vol%/}"
             case "$vol" in
-                ""|/) ;;
-                /etc|/proc|/sys|/var/run/docker.sock|/run/docker.sock|/run/podman|/root)
+                "") ;;
+                # The list of CIS 5.5, and the folders that hold docker.sock
+                /|/boot|/dev|/etc|/lib|/proc|/sys|/usr|/run|/var/run|/var/run/docker.sock|/run/docker.sock|/run/podman|/root)
                     f_resource container "$cname"
                     f_evidence command "$rt inspect $cname" "Mounts: $vol"
                     fail "[$rt] $cname mounts sensitive path: $vol  [CIS 5.5]"
@@ -199,7 +205,14 @@ _oci_container_checks() {
         # One inspect for the rest: capabilities, namespaces, security options,
         # environment and published ports, one "key=value" per line
         local cfg line cap bad_caps="" warn_caps="" sec_env="" pubs="" hports=""
-        cfg=$("$rt" inspect "$cid" --format '{{range .HostConfig.CapAdd}}cap={{.}}{{println}}{{end}}pid={{.HostConfig.PidMode}}{{println}}ipc={{.HostConfig.IpcMode}}{{println}}{{range .HostConfig.SecurityOpt}}sec={{.}}{{println}}{{end}}{{range .Config.Env}}env={{.}}{{println}}{{end}}{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}port={{.HostIp}} {{$p}} {{.HostPort}}{{println}}{{end}}{{end}}' 2>/dev/null)
+        if ! cfg=$("$rt" inspect "$cid" --format '{{range .HostConfig.CapAdd}}cap={{.}}{{println}}{{end}}pid={{.HostConfig.PidMode}}{{println}}ipc={{.HostConfig.IpcMode}}{{println}}{{range .HostConfig.SecurityOpt}}sec={{.}}{{println}}{{end}}{{range .Config.Env}}env={{.}}{{println}}{{end}}{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}port={{.HostIp}} {{$p}} {{.HostPort}}{{println}}{{end}}{{end}}' 2>/dev/null); then
+            f_resource container "$cname"
+            f_status error
+            f_evidence command "$rt inspect $cname" "exit status not 0"
+            warn "[$rt] Could not check $cname: $rt inspect failed"
+            unknown=$((unknown+1))
+            continue
+        fi
         while IFS= read -r line; do
             case $line in
                 cap=*)
@@ -317,7 +330,7 @@ _oci_sshole_checks() {
     declare -F _ssh_sshole_check >/dev/null || source "$ANZEN_DIR/lib/checks/ssh.sh"
     while IFS=' ' read -r cid cname; do
         [ -z "$cid" ] && continue
-        "$rt" top "$cid" 2>/dev/null | grep -q 'sshd' || continue
+        grep -q 'sshd' < <("$rt" top "$cid" 2>/dev/null) || continue
         n=$((n + 1))
         _SSHOLE_RT=$rt _SSHOLE_CTR=$cid _ssh_sshole_check "$cname"
     done < <("$rt" ps --format '{{.ID}} {{.Names}}' 2>/dev/null)

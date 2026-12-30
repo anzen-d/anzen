@@ -3,6 +3,9 @@
 # Copyright (C) 2026 The Anzen contributors
 # runtimes/lxd.sh — LXD and legacy LXC checks
 
+# _lxd_get NAME KEY — a setting of the container, also when a profile sets it
+_lxd_get() { lxc config get --expanded "$1" "$2" 2>/dev/null || lxc config get "$1" "$2" 2>/dev/null; }
+
 _lxd_checks() {
     local containers
     if ! containers=$(lxc list --format csv -c ns 2>/dev/null); then
@@ -17,7 +20,7 @@ _lxd_checks() {
         [ -z "$cname" ] && continue
 
         local priv
-        priv=$(lxc config get "$cname" security.privileged 2>/dev/null)
+        priv=$(_lxd_get "$cname" security.privileged)
         [ "$priv" = "true" ] && {
             f_resource container "$cname"
             f_evidence command "lxc config get $cname security.privileged" "$priv"
@@ -25,7 +28,7 @@ _lxd_checks() {
             remedy "lxc config set $(_q "$cname") security.privileged false  # counts from the next start of the container; test it on a copy first (lxc copy)"; }
 
         local nesting
-        nesting=$(lxc config get "$cname" security.nesting 2>/dev/null)
+        nesting=$(_lxd_get "$cname" security.nesting)
         [ "$nesting" = "true" ] && {
             f_resource container "$cname"
             f_evidence command "lxc config get $cname security.nesting" "$nesting"
@@ -33,7 +36,7 @@ _lxd_checks() {
             remedy "lxc config set $(_q "$cname") security.nesting false  # Docker or LXD inside the container needs it"; }
 
         local idmap
-        idmap=$(lxc config get "$cname" raw.idmap 2>/dev/null)
+        idmap=$(_lxd_get "$cname" raw.idmap)
         [ -n "$idmap" ] && info "[lxd] Custom idmap on $cname: $idmap"
 
     done <<< "$containers"
@@ -47,7 +50,9 @@ _lxc_checks() {
     for cname in $containers; do
         local cfg="/var/lib/lxc/$cname/config"
         if [ -f "$cfg" ]; then
-            if grep -q "lxc.apparmor.profile\|lxc.aa_profile" "$cfg" 2>/dev/null; then
+            # The last line counts, and "unconfined" is no profile
+            if sed -nE 's/^[[:space:]]*lxc\.(apparmor\.profile|aa_profile)[[:space:]]*=[[:space:]]*//p' "$cfg" 2>/dev/null \
+               | tail -1 | grep -vE '^(unconfined.*)?$' >/dev/null; then
                 f_resource container "$cname"
                 f_evidence file "$cfg" "lxc.apparmor.profile is set"
                 ok "[lxc] AppArmor profile set: $cname"
@@ -59,7 +64,7 @@ _lxc_checks() {
                 remedy "# Add 'lxc.apparmor.profile = generated' to $cfg"
             fi
 
-            if grep -q "lxc.idmap\|lxc.id_map" "$cfg" 2>/dev/null; then
+            if grep -qE '^[[:space:]]*lxc\.(idmap|id_map)[[:space:]]*=[[:space:]]*[^[:space:]]' "$cfg" 2>/dev/null; then
                 f_resource container "$cname"
                 f_evidence file "$cfg" "lxc.idmap is set"
                 ok "[lxc] UID/GID mapping configured: $cname"

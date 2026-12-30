@@ -8,6 +8,9 @@
 # _CURL_RESOLVE_FLAGS may be set by pentest_external (--resolve-to).
 _CURL_RESOLVE_FLAGS="${_CURL_RESOLVE_FLAGS:-}"
 
+# HSTS that is on: "max-age=0" tells browsers to forget it (RFC 6797, 6.1.1)
+_HSTS_ON='^strict-transport-security:.*max-age *= *"\{0,1\}0*[1-9]'
+
 _http_code() {
     local url=$1
     # shellcheck disable=SC2086
@@ -22,14 +25,17 @@ _http_body_size() {
         --max-time 6 --connect-timeout 4 ${_CURL_RESOLVE_FLAGS} "$url" 2>/dev/null
 }
 
+# The first 20 MB, without the zero bytes a shell variable cannot hold: a large
+# backup.zip, or a server that never stops sending, must not fill the memory
 _http_body() {
     local url=$1
     # shellcheck disable=SC2086
-    curl -sk --max-time 6 --connect-timeout 4 ${_CURL_RESOLVE_FLAGS} "$url" 2>/dev/null
+    curl -sk --max-time 6 --connect-timeout 4 ${_CURL_RESOLVE_FLAGS} "$url" 2>/dev/null | head -c 20000000 | tr -d '\0'
 }
 
 # Establish a catch-all baseline for the web app.
 # Sets globals: _CATCHALL=true/false  _CANARY_SIZE=N  _CANARY_CODE=NNN
+# _CANARY_SECRETS=labels of what looks like a secret in the catch-all page
 _establish_baseline() {
     local base=$1
     local rand
@@ -39,6 +45,7 @@ _establish_baseline() {
     _CANARY_SIZE=$(_http_body_size "$canary_url")
     if [ "$_CANARY_CODE" = "200" ]; then
         _CATCHALL=true
+        _CANARY_SECRETS=$(_scan_secrets "$(_http_body "$canary_url")" | sed 's/:.*//')
         info "Catch-all route detected (canary → HTTP 200, ${_CANARY_SIZE}B) — enabling content verification"
     else
         _CATCHALL=false
@@ -55,7 +62,8 @@ _scan_secrets() {
     # Each rule: "label" "pattern"
     local -a rules=(
         # Private keys
-        "Private key"                    "BEGIN (RSA|EC|DSA|OPENSSH|PGP) PRIVATE KEY"
+        # Without a type: PKCS#8, what openssl writes today
+        "Private key"                    "BEGIN ((RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED) )?PRIVATE KEY"
         # Credentials in key=value form (env files, config files)
         "Password field"                 "(password|passwd|pwd|secret|token|api[_-]?key|auth[_-]?key|access[_-]?key|client[_-]?secret)[[:space:]]*[=:][[:space:]]*['\"]?[^'\"\$\{][^'\"]{4,}"
         # DB connection strings
@@ -71,7 +79,7 @@ _scan_secrets() {
         # Known secret variable names with non-empty values
         "Secret variable"                "(SECRET_KEY|DJANGO_SECRET|APP_SECRET|ENCRYPTION_KEY|SIGNING_KEY|PRIVATE_KEY|MASTER_KEY)[[:space:]]*=[[:space:]]*[^\$\{][^[:space:]]{6,}"
         # htpasswd hash formats
-        "htpasswd hash"                  "^[^:]{1,64}:(\\\$apr1\\\$|\\\$2[ayb]\\\$|\\\{SHA\\\}|[a-zA-Z0-9./]{13}$)"
+        "htpasswd hash"                  "^[^:]{1,64}:(\\\$apr1\\\$|\\\$2[ayb]\\\$|[{]SHA[}]|[a-zA-Z0-9./]{13}$)"
         # PHP config patterns
         "PHP DB credential"              "define\(['\"]DB_(PASSWORD|USER|HOST|NAME)['\"]"
         # Git credential helpers with embedded creds
@@ -108,7 +116,9 @@ _scan_secrets() {
 # Sets global _HIT_SECRETS with matched patterns (space-separated lines).
 _HIT_SECRETS=""
 _classify_hit() {
-    local _path=$1 body=$2 size=$3
+    # In bytes, as curl counts the canary: ${#body} of the caller is in characters
+    local _path=$1 body=$2 LC_ALL=C size
+    size=${#body}
 
     # Gate 1: no catch-all → treat every 200 as noteworthy
     if [ "$_CATCHALL" != "true" ]; then
@@ -116,12 +126,16 @@ _classify_hit() {
         [ -n "$_HIT_SECRETS" ] && return 0 || return 2
     fi
 
-    # Gate 2: size gate — same size as canary → almost certainly catch-all
+    # Gate 2: size gate — same size as canary → almost certainly catch-all,
+    # unless it holds a secret that the canary page does not have: a small .env
+    # is as long as a small catch-all page
     if [ -n "$_CANARY_SIZE" ] && [ "$_CANARY_SIZE" -gt 0 ]; then
         local delta=$(( size - _CANARY_SIZE ))
         delta=${delta#-}
         local threshold=$(( _CANARY_SIZE / 20 + 50 ))
         if [ "$delta" -lt "$threshold" ]; then
+            _HIT_SECRETS=$(_scan_secrets "$body")
+            [ "$(sed 's/:.*//' <<< "$_HIT_SECRETS")" != "${_CANARY_SECRETS:-}" ] && [ -n "$_HIT_SECRETS" ] && return 0
             return 1  # indistinguishable from catch-all
         fi
     fi
@@ -136,6 +150,7 @@ _classify_hit() {
 _is_risky_service() {
     local body
     case $1 in 9200|5984) ;; *) return 0 ;; esac
+    local -x no_proxy='*'   # the answer of a proxy is not that of the port
     body=$(curl -s --max-time 3 "http://127.0.0.1:$1/" 2>/dev/null)
     [ -z "$body" ] && body=$(curl -sk --max-time 3 "https://127.0.0.1:$1/" 2>/dev/null)
     [ -z "$body" ] && return 0
