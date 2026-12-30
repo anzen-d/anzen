@@ -439,6 +439,7 @@ V1
 
 @test "evidence users: sudo rules that cannot be listed are an error" {
     _load users
+    export ANZEN_ETC="$BATS_TEST_TMPDIR"; : > "$ANZEN_ETC/passwd"   # no other users
     _invoking_user() { echo alice; }
     sudo() { return 1; }
     run_users_check >/dev/null || true; _no_leak

@@ -23,9 +23,10 @@ _redirect_ifaces() {
     done
 }
 
-# _redirect_remedy ipv4|ipv6 accept|send
-_redirect_remedy() {
-    remedy "for f in /proc/sys/net/$1/conf/*/$2_redirects; do echo 0 > \"\$f\"; done; echo 'net.$1.conf.all.$2_redirects=0' >> $_SYSCTL_CONF; echo 'net.$1.conf.default.$2_redirects=0' >> $_SYSCTL_CONF"
+# _redirects_off ipv4|ipv6 accept|send
+_redirects_off() {
+    local d="/proc/sys/net/$1/conf" key="net.$1.conf" fix="$2_redirects"
+    remedy "echo 0 | tee $d/*/$fix >/dev/null; echo '$key.all.$fix=0' >> $_SYSCTL_CONF; echo '$key.default.$fix=0' >> $_SYSCTL_CONF"
 }
 
 run_kernel_check() {
@@ -62,7 +63,7 @@ run_kernel_check() {
         if [ -n "$ifs" ] && [ "$(_sysctl "net.ipv$fam.conf.all.accept_redirects" 2>/dev/null)" = 0 ]; then
             _kernel_seen "net.ipv$fam.conf.INTERFACE.accept_redirects" "1 on: $ifs"
             warn "ICMP redirects (IPv$fam) accepted by single interfaces, although conf.all is 0"
-            _redirect_remedy "ipv$fam" accept
+            _redirects_off "ipv$fam" accept
         else
             _sysctl_check "net.ipv$fam.conf.all.accept_redirects" 0 "ICMP redirects (IPv$fam)" warn
         fi
@@ -105,7 +106,7 @@ run_kernel_check() {
     elif ifs=$(_redirect_ifaces ipv4 send); [ -n "$ifs" ]; then
         _kernel_seen net.ipv4.conf.INTERFACE.send_redirects "1 on: $ifs"
         warn "Sending ICMP redirects enabled on single interfaces, although conf.all is 0"
-        _redirect_remedy ipv4 send
+        _redirects_off ipv4 send
     else
         _kernel_seen net.ipv4.conf.all.send_redirects "$sr"
         ok "Sending ICMP redirects disabled"
