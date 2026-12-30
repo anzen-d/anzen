@@ -21,7 +21,8 @@ run_network2_check() {
     # Promiscuous mode NICs
     local promisc_found=0
     while IFS= read -r iface; do
-        iface="${iface%%:*}"
+        # "eth0@if3" is eth0: with the peer in the name, ip finds no interface
+        iface="${iface%%:*}"; iface="${iface%%@*}"
         [ -n "$iface" ] || continue
         FLAGS=$(ip link show "$iface" 2>/dev/null | grep -o 'PROMISC')
         if [ -n "$FLAGS" ]; then
