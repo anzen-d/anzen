@@ -38,6 +38,15 @@ _tls_weak_cert() {
     fi
 }
 
+# _tls_client PORT ARGS... — s_client to the address PORT listens on. With a time
+# limit: a port that accepts and says nothing would hold the audit for ever
+_tls_client() {
+    local port=$1 addr; shift
+    addr=$(_svc_probe_addr "$port")
+    case $addr in *:*) addr="[$addr]" ;; esac
+    echo Q | timeout 10 openssl s_client -connect "${addr:-127.0.0.1}:$port" "$@"
+}
+
 run_tls_check() {
     section "TLS Certificates"
 
@@ -111,8 +120,7 @@ run_tls_check() {
     local tls_ports=""
     for port in $https_ports; do
         local expiry pem
-        pem=$(echo Q | openssl s_client -connect "127.0.0.1:$port" \
-            -servername localhost 2>/dev/null | openssl x509 2>/dev/null) || continue
+        pem=$(_tls_client "$port" -servername localhost 2>/dev/null | openssl x509 2>/dev/null) || continue
         expiry=$(echo "$pem" | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2-)
         [ -z "$expiry" ] && continue
         echo "$pem" | _tls_weak_cert "port $port"
@@ -149,8 +157,8 @@ run_tls_check() {
     # Weak protocols, only on ports that served a certificate above
     for port in $tls_ports; do
         local tls1_ok
-        tls1_ok=$(echo Q | openssl s_client -connect "127.0.0.1:$port" \
-            -tls1 2>&1 | grep "Cipher is" | grep -vc "(NONE)" || true)
+        # OpenSSL 3 offers TLS 1.0 only at security level 0
+        tls1_ok=$(_tls_client "$port" -tls1 -cipher 'DEFAULT@SECLEVEL=0' 2>&1 | grep "Cipher is" | grep -vc "(NONE)" || true)
         if [ "${tls1_ok:-0}" -gt 0 ]; then
             f_resource service "$port/tcp"
             f_evidence network "127.0.0.1:$port" "handshake with TLS 1.0 completed"
