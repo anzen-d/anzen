@@ -297,7 +297,7 @@ PY
     v2_valid "$V2"
     grep -q '"modules_run": \["system", "updates", .*"modules_not_selected": \["inventory", "xprotect", ' "$V2"
     [[ "$(v2_finding 'macos.sip.enabled')" == *'"type": "manual", "text": "Boot into Recovery, then: csrutil enable"'* ]]
-    [[ "$(v2_finding 'macos.gatekeeper.enabled')" == *'"command": "sudo spctl --master-enable", "requires_review": false'* ]]
+    [[ "$(v2_finding 'macos.gatekeeper.enabled')" == *'"type": "manual", "text": "System Settings → Privacy & Security → '* ]]
     [[ "$(v2_finding 'macos.system.restart')" == *'"command": "sudo shutdown -r now", "requires_review": true'* ]]
     [[ "$(v2_finding 'packages.updates.unclassified')" == *'--restart", "requires_review": true'* ]]
     [[ "$(v2_finding 'used by curl, git, openssl')" == *'"type": "manual", "text": "sudo cp '* ]]
@@ -459,4 +459,13 @@ system/x;touch pwned3" ]
 Encryption in progress: Percent completed = 12" mac --check=filevault
     [[ "$output" == *"[INFO] FileVault encryption in progress"* ]]
     [[ "$output" != *"[ OK ]"* ]]
+}
+
+@test "macos: the Gatekeeper fix is spctl only before macOS 15" {
+    local b="$BATS_TEST_TMPDIR/os14"
+    mkdir -p "$b"; printf '#!/bin/sh\necho 14.7\n' > "$b/sw_vers"; chmod +x "$b/sw_vers"
+    PATH="$b:$PATH" mac --check=gatekeeper --json --output="$BATS_TEST_TMPDIR/g.json"
+    grep -qF '"remedy": "sudo spctl --master-enable"' "$BATS_TEST_TMPDIR/g.json"
+    mac --check=gatekeeper --json --output="$BATS_TEST_TMPDIR/g.json"
+    ! grep -q spctl "$BATS_TEST_TMPDIR/g.json" || false
 }

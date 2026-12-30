@@ -391,7 +391,12 @@ check_gatekeeper() {
     f_evidence command "spctl --status" "$s"
     case $s in
         *"assessments enabled"*)  ok "Gatekeeper enabled" ;;
-        *"assessments disabled"*) fail "Gatekeeper disabled — unsigned apps run without checks" "sudo spctl --master-enable" ;;
+        *"assessments disabled"*)
+            # spctl(8): from macOS 15 it no longer changes the global state
+            local fix="sudo spctl --master-enable"
+            [ "$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)" -ge 15 ] 2>/dev/null \
+                && fix="System Settings → Privacy & Security → Allow applications from: App Store & Known Developers"
+            fail "Gatekeeper disabled — unsigned apps run without checks" "$fix" ;;
         *) f_status error; info "Gatekeeper status unavailable" ;;
     esac
 }
