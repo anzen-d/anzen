@@ -98,7 +98,10 @@ _bak_dir="/var/backups/anzen-remediate-$(date +%Y%m%d-%H%M%S)"
 _anzen_bak() {
     [ -f "$1" ] || return 0
     [ -e "$_bak_dir$1" ] && return 0
-    ( umask 077; mkdir -p "$_bak_dir${1%/*}" ) && cp -p "$1" "$_bak_dir$1"
+    ( umask 077; mkdir -p "$_bak_dir${1%/*}" ) && cp -p "$1" "$_bak_dir$1" && return 0
+    rm -f "$_bak_dir$1"
+    echo "Could not copy $1 aside, stopped before it is changed: check $_bak_dir" >&2
+    exit 1
 }
 
 # After an sshd_config edit: a file sshd rejects must not stay on disk,
