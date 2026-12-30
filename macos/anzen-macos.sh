@@ -136,7 +136,7 @@ if [ "${ANZEN_SOURCE_ONLY:-}" = 1 ]; then return 0 2>/dev/null || exit 0; fi
 # ── Accepted risks ───────────────────────────────────────────────────────────
 ACCEPTED=""   # "ID<TAB>UNTIL<TAB>REASON" lines
 if [ -f "$ACCEPT_FILE" ]; then
-    while read -r id until reason; do
+    while read -r id until reason || [ -n "$id" ]; do   # last line without a newline
         case $id in ''|\#*) continue ;; esac
         case $until in
             [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ACCEPTED="$ACCEPTED$id	$until	${reason:-no reason given}
@@ -297,7 +297,12 @@ check_system() {
     # Since macOS 11, / is the sealed read-only system volume; user data lives on
     # /System/Volumes/Data, which is the one that fills up
     local skip_root=0; df -P -l 2>/dev/null | awk '$6 == "/System/Volumes/Data"' | grep -q . && skip_root=1
-    df -P -l 2>/dev/null | awk -v sr="$skip_root" 'NR > 1 && !(sr && $6 == "/") && $6 !~ "^/(System/Volumes/(VM|Preboot|Update|xarts|iSCPreboot|Hardware)|dev)"' \
+    # A read-only volume (Xcode simulator runtime, mounted .dmg) is full by design
+    { mount 2>/dev/null | sed -n 's/^.* on \(\/.*\) (.*read-only.*)$/RO \1/p'; df -P -l 2>/dev/null; } \
+        | awk -v sr="$skip_root" '/^RO / { ro[substr($0, 4)] = 1; next }
+            /^Filesystem / { next }
+            { mnt = $0; sub(/^.*% +/, "", mnt) }
+            !(mnt in ro) && !(sr && $6 == "/") && $6 !~ "^/(System/Volumes/(VM|Preboot|Update|xarts|iSCPreboot|Hardware)|dev)"' \
         | while read -r line; do
               pct=$(echo "$line" | awk '{ sub(/%/, "", $5); print $5 }')
               mount=$(echo "$line" | awk '{ print $6 }')
@@ -331,15 +336,18 @@ check_inventory() {
 
 check_updates() {
     section "Software Update"
-    local p=/Library/Preferences/com.apple.SoftwareUpdate key val
+    local p=/Library/Preferences/com.apple.SoftwareUpdate key val src fix
     for key in AutomaticCheckEnabled AutomaticDownload CriticalUpdateInstall ConfigDataInstall; do
-        val=$(_defaults "$p" "$key")
-        [ -n "$val" ] && f_evidence command "defaults read $p $key" "$val"
+        # A value set by a profile (MDM) wins over the local one
+        src="/Library/Managed Preferences/com.apple.SoftwareUpdate"; fix="# change $key in the management profile (MDM): it wins over the local setting"
+        val=$(_defaults "$src" "$key")
+        [ -n "$val" ] || { src=$p; fix="sudo defaults write $p $key -bool true"; val=$(_defaults "$p" "$key"); }
+        [ -n "$val" ] && f_evidence command "defaults read $(_q "$src") $key" "$val"
         case "$key:$val" in
             *:1) ok "$key enabled" ;;
             CriticalUpdateInstall:0|ConfigDataInstall:0)
-                fail "$key disabled — security responses and XProtect/Gatekeeper data are not installed" "sudo defaults write $p $key -bool true" ;;
-            *:0) warn "$key disabled" "sudo defaults write $p $key -bool true" ;;
+                fail "$key disabled — security responses and XProtect/Gatekeeper data are not installed" "$fix" ;;
+            *:0) warn "$key disabled" "$fix" ;;
             *:)  info "$key not set (macOS default applies)" ;;
         esac
         _f_clear
@@ -361,6 +369,8 @@ check_filevault() {
     local s; s=$(fdesetup status 2>/dev/null)
     f_evidence command "fdesetup status" "$s"
     case $s in
+        # fdesetup says "FileVault is On." from the first encrypted block
+        *"Encryption in progress"*) f_status manual; info "FileVault encryption in progress" ;;
         *"FileVault is On"*)  ok "FileVault is on" ;;
         *"FileVault is Off"*)
             V2_REMEDY="sudo fdesetup enable  # asks for a password and shows the recovery key: store the key before you close the window"
@@ -375,9 +385,10 @@ check_sip() {
     local s; s=$(csrutil status 2>/dev/null)
     f_evidence command "csrutil status" "$s"
     case $s in
+        # "enabled (Custom Configuration)" has parts switched off: look for it first
+        *"Custom Configuration"*|*"unknown"*) warn "System Integrity Protection in a custom/partial configuration" "Boot into Recovery, then: csrutil enable" ;;
         *"status: enabled"*)  ok "System Integrity Protection enabled" ;;
         *"status: disabled"*) fail "System Integrity Protection disabled" "Boot into Recovery, then: csrutil enable" ;;
-        *"Custom Configuration"*|*"unknown"*) warn "System Integrity Protection in a custom/partial configuration" "Boot into Recovery, then: csrutil enable" ;;
         *) f_status error; info "SIP status unavailable" ;;
     esac
 }
@@ -388,7 +399,12 @@ check_gatekeeper() {
     f_evidence command "spctl --status" "$s"
     case $s in
         *"assessments enabled"*)  ok "Gatekeeper enabled" ;;
-        *"assessments disabled"*) fail "Gatekeeper disabled — unsigned apps run without checks" "sudo spctl --master-enable" ;;
+        *"assessments disabled"*)
+            # spctl(8): from macOS 15 it no longer changes the global state
+            local fix="sudo spctl --master-enable"
+            [ "$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)" -ge 15 ] 2>/dev/null \
+                && fix="System Settings → Privacy & Security → Allow applications from: App Store & Known Developers"
+            fail "Gatekeeper disabled — unsigned apps run without checks" "$fix" ;;
         *) f_status error; info "Gatekeeper status unavailable" ;;
     esac
 }
@@ -473,38 +489,57 @@ _ssh_details() {
     [ -z "$2" ] || { f_status error; f_evidence file "$SSHD_DIR/sshd_config" "not readable:$2"; }
 }
 
+# _sshd_value KEYWORD — global value of a sshd keyword in lower case. sshd keeps the
+# first value, and Apple's sshd_config includes sshd_config.d/* (every name) at its top.
+# A line in a Match block, which ends with its file, is not for every login
+_sshd_value() {
+    local f v
+    for f in "$SSHD_DIR"/sshd_config.d/* "$SSHD_DIR/sshd_config"; do
+        [ -f "$f" ] && [ -r "$f" ] || continue
+        v=$(awk -v key="$1" '{ gsub(/["\r]/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]*=[ \t]*/, " ") }
+            tolower($1) == "match" { m = tolower($2) != "all"; next }
+            !m && tolower($1) == key { print tolower($2); exit }' "$f")
+        [ -z "$v" ] || { printf '%s\n' "$v"; return 0; }
+    done
+}
+
 check_ssh() {
     section "SSH Configuration"
-    local cfg="$SSHD_DIR/sshd_config" v f sockets unread=""
+    local cfg="$SSHD_DIR/sshd_config" v f kbd sockets unread=""
     sockets=$(netstat -an -p tcp 2>/dev/null)
     if ! printf '%s\n' "$sockets" | awk '$NF == "LISTEN"' | grep -qE '[.:]22 '; then
         if [ -n "$sockets" ]; then f_status not_applicable; else f_status error; fi
         info "Remote Login (SSH) not listening — skipping"
         return 0
     fi
-    for f in "$cfg" "$SSHD_DIR"/sshd_config.d/*.conf; do
-        case $f in *'/*.conf') continue ;; esac   # no file there
+    for f in "$cfg" "$SSHD_DIR"/sshd_config.d/*; do
+        case $f in *'/*') continue ;; esac   # no file there
         [ -r "$f" ] || unread="$unread $f"
     done
-    # sshd keeps the first value, and Apple's sshd_config includes the folder at its top
-    v=$( { cat "$SSHD_DIR"/sshd_config.d/*.conf "$cfg" 2>/dev/null; } | awk 'tolower($1) == "permitrootlogin" { print tolower($2); exit }')
+    v=$(_sshd_value permitrootlogin)
     _ssh_details "$v" "$unread"
     case $v in
         yes) fail "PermitRootLogin yes — direct root login allowed" "echo 'PermitRootLogin no' | sudo tee -a /etc/ssh/sshd_config.d/100-anzen.conf" ;;
         *) ok "Root login over SSH not allowed (${v:-default})" ;;
     esac
-    v=$( { cat "$SSHD_DIR"/sshd_config.d/*.conf "$cfg" 2>/dev/null; } | awk 'tolower($1) == "passwordauthentication" { print tolower($2); exit }')
+    v=$(_sshd_value passwordauthentication)
+    # With PAM (Apple's 100-macos.conf) keyboard-interactive asks for the same password
+    if [ "$v" = no ] && [ "$(_sshd_value usepam)" = yes ]; then
+        kbd=$(_sshd_value kbdinteractiveauthentication)
+        [ -n "$kbd" ] || kbd=$(_sshd_value challengeresponseauthentication)   # its old name
+        [ "$kbd" = no ] || v="PasswordAuthentication no, KbdInteractiveAuthentication ${kbd:-yes (default)}, UsePAM yes"
+    fi
     _ssh_details "$v" "$unread"
     case $v in
         no) ok "SSH password authentication disabled" ;;
-        *)  warn "SSH password authentication enabled — prefer keys" "echo 'PasswordAuthentication no' | sudo tee -a /etc/ssh/sshd_config.d/100-anzen.conf" ;;
+        *)  warn "SSH password authentication enabled — prefer keys" "echo 'PasswordAuthentication no' | sudo tee -a /etc/ssh/sshd_config.d/100-anzen.conf; echo 'KbdInteractiveAuthentication no' | sudo tee -a /etc/ssh/sshd_config.d/100-anzen.conf  # first check that you can log in with a key" ;;
     esac
 }
 
 # _mtime FILE — modification time in epoch seconds (GNU stat for the tests, BSD on macOS)
 _mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
-# _owner_mode FILE — "UID MODE" (octal permission bits)
-_owner_mode() { stat -c '%u %a' "$1" 2>/dev/null || stat -f '%u %Lp' "$1" 2>/dev/null; }
+# _owner_mode FILE — "UID MODE" (octal permission bits) of the file, not of a link to it
+_owner_mode() { stat -L -c '%u %a' "$1" 2>/dev/null || stat -L -f '%u %Lp' "$1" 2>/dev/null; }
 # _unsafe_perms FILE — true if FILE is not root-owned or group/other can write it
 _unsafe_perms() {
     local om uid mode
@@ -539,12 +574,27 @@ _plist_program() {
     plutil -extract Program raw -o - "$1" 2>/dev/null || plutil -extract ProgramArguments.0 raw -o - "$1" 2>/dev/null
 }
 
+# _plist_script PLIST PROGRAM — the script a job gives to a shell or an interpreter:
+# the first argument that is a file
+_plist_script() {
+    local i a
+    case ${2##*/} in sh|bash|zsh|dash|ksh|csh|tcsh|env|python|python[23]*|perl|perl5*|ruby|osascript|node) ;; *) return 0 ;; esac
+    for i in 1 2 3 4 5; do
+        a=$(plutil -extract "ProgramArguments.$i" raw -o - "$1" 2>/dev/null) || return 0
+        if [ "${a#/}" != "$a" ] && [ -f "$a" ]; then
+            # "env /bin/sh script": the interpreter is an argument too
+            case ${a##*/} in sh|bash|zsh|dash|ksh|csh|tcsh|python|python[23]*|perl|perl5*|ruby|osascript|node) continue ;; esac
+            printf '%s\n' "$a"; return 0
+        fi
+    done
+}
+
 # Launch daemons run as root and launch agents as every user who logs in:
 # anything a normal user can change there is a privilege escalation, and an
 # unsigned program is worth a look (common malware persistence)
 check_launchd() {
     section "Launch Agents & Daemons"
-    local dir p kind label prog out n=0 bad=0 unread=""
+    local dir p f kind label prog out n=0 bad=0 unread=""
     # Without root the folders of other users are left out by the glob below
     for dir in "$USERS_DIR"/*; do
         [ -d "$dir" ] || continue
@@ -565,11 +615,12 @@ check_launchd() {
                     fail "$kind plist writable by non-root users: $p" "sudo chown root:wheel $(_q "$p") && sudo chmod 644 $(_q "$p")"
                     bad=$((bad + 1))
                 fi
-                if [ -n "$prog" ] && [ -f "$prog" ] && _unsafe_perms "$prog"; then
-                    f_resource file "$prog"; f_evidence file "$prog" "owner and mode: $(_owner_mode "$prog")"
-                    fail "$kind $label runs a program non-root users can change: $prog" "sudo chown root:wheel $(_q "$prog") && sudo chmod go-w $(_q "$prog")"
+                for f in "$prog" "$(_plist_script "$p" "$prog")"; do
+                    [ -n "$f" ] && [ -f "$f" ] && _unsafe_perms "$f" || continue
+                    f_resource file "$f"; f_evidence file "$f" "owner and mode: $(_owner_mode "$f")"
+                    fail "$kind $label runs a program non-root users can change: $f" "sudo chown root:wheel $(_q "$f") && sudo chmod go-w $(_q "$f")"
                     bad=$((bad + 1))
-                fi
+                done
             fi
             if [ -n "$prog" ] && [ -f "$prog" ] && ! out=$(codesign -v "$prog" 2>&1); then
                 [ -r "$prog" ] || f_status error

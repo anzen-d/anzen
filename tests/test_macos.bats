@@ -297,7 +297,7 @@ PY
     v2_valid "$V2"
     grep -q '"modules_run": \["system", "updates", .*"modules_not_selected": \["inventory", "xprotect", ' "$V2"
     [[ "$(v2_finding 'macos.sip.enabled')" == *'"type": "manual", "text": "Boot into Recovery, then: csrutil enable"'* ]]
-    [[ "$(v2_finding 'macos.gatekeeper.enabled')" == *'"command": "sudo spctl --master-enable", "requires_review": false'* ]]
+    [[ "$(v2_finding 'macos.gatekeeper.enabled')" == *'"type": "manual", "text": "System Settings → Privacy & Security → '* ]]
     [[ "$(v2_finding 'macos.system.restart')" == *'"command": "sudo shutdown -r now", "requires_review": true'* ]]
     [[ "$(v2_finding 'packages.updates.unclassified')" == *'--restart", "requires_review": true'* ]]
     [[ "$(v2_finding 'used by curl, git, openssl')" == *'"type": "manual", "text": "sudo cp '* ]]
@@ -446,4 +446,129 @@ system/x;touch pwned3" ]
     V2="$BATS_TEST_TMPDIR/dropin.json"
     mac --check=ssh --json-v2 --output="$V2"
     [[ "$(v2_finding 'ssh.daemon.root_login')" == *'"status": "pass"'* ]]
+}
+
+@test "macos: SIP with parts switched off is not enabled" {
+    STUB_SIP="enabled (Custom Configuration)" mac --check=sip
+    [[ "$output" == *"[WARN] System Integrity Protection in a custom/partial configuration"* ]]
+    [[ "$output" != *"[ OK ]"* ]]
+}
+
+@test "macos: FileVault that is still encrypting is not on yet" {
+    STUB_FILEVAULT="On.
+Encryption in progress: Percent completed = 12" mac --check=filevault
+    [[ "$output" == *"[INFO] FileVault encryption in progress"* ]]
+    [[ "$output" != *"[ OK ]"* ]]
+}
+
+@test "macos: the Gatekeeper fix is spctl only before macOS 15" {
+    local b="$BATS_TEST_TMPDIR/os14"
+    mkdir -p "$b"; printf '#!/bin/sh\necho 14.7\n' > "$b/sw_vers"; chmod +x "$b/sw_vers"
+    PATH="$b:$PATH" mac --check=gatekeeper --json --output="$BATS_TEST_TMPDIR/g.json"
+    grep -qF '"remedy": "sudo spctl --master-enable"' "$BATS_TEST_TMPDIR/g.json"
+    mac --check=gatekeeper --json --output="$BATS_TEST_TMPDIR/g.json"
+    ! grep -q spctl "$BATS_TEST_TMPDIR/g.json" || false
+}
+
+@test "macos: read-only volumes are full by design and not reported" {
+    local b="$BATS_TEST_TMPDIR/ro"
+    mkdir -p "$b"
+    cat > "$b/df" <<'S'
+#!/bin/sh
+echo 'Filesystem 1024-blocks Used Available Capacity  Mounted on'
+echo '/dev/disk3s5   971350180 66000000 819000000     8%    /System/Volumes/Data'
+echo '/dev/disk7s1    17000000 16500000    500000    98%    /Library/Developer/CoreSimulator/Volumes/iOS_21A328'
+echo '/dev/disk8s1      200000   200000         0   100%    /Volumes/Some App'
+echo '/dev/disk9s1      200000   190000     10000    95%    /Volumes/Backup'
+S
+    cat > "$b/mount" <<'S'
+#!/bin/sh
+echo '/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse, protect, root data)'
+echo '/dev/disk7s1 on /Library/Developer/CoreSimulator/Volumes/iOS_21A328 (apfs, local, nodev, nosuid, read-only, noowners, noatime, nobrowse)'
+echo '/dev/disk8s1 on /Volumes/Some App (hfs, local, nodev, nosuid, read-only, noowners, quarantine)'
+echo '/dev/disk9s1 on /Volumes/Backup (apfs, local, nodev, nosuid, journaled, noowners)'
+S
+    chmod +x "$b/df" "$b/mount"
+    PATH="$b:$PATH" mac --check=system
+    [[ "$output" == *"[ OK ] Disk /System/Volumes/Data: 8% used"* ]]
+    [[ "$output" == *"[FAIL] Disk /Volumes/Backup: 95% used"* ]]
+    [[ "$output" != *CoreSimulator* ]]
+    [[ "$output" != *"/Volumes/Some"* ]]
+}
+
+@test "macos: sshd settings in a Match block or a file without .conf are read as sshd does" {
+    local d="$BATS_TEST_TMPDIR/ssh-match"
+    mkdir -p "$d/sshd_config.d"
+    export ANZEN_SSHD_DIR="$d"
+    # One user without passwords is not everybody
+    printf 'Match User backup\n  PasswordAuthentication no\n' > "$d/sshd_config.d/10-backup.conf"
+    echo 'UsePAM yes' > "$d/sshd_config"
+    mac --check=ssh
+    [[ "$output" == *"[WARN] SSH password authentication enabled"* ]]
+    # Apple's sshd_config has "Include /etc/ssh/sshd_config.d/*"
+    echo 'PermitRootLogin = "yes"' > "$d/sshd_config.d/20-local"
+    mac --check=ssh
+    [[ "$output" == *"[FAIL] PermitRootLogin yes"* ]]
+}
+
+@test "macos: SSH still takes passwords through keyboard-interactive and PAM" {
+    local d="$BATS_TEST_TMPDIR/ssh-kbd"
+    mkdir -p "$d/sshd_config.d"
+    export ANZEN_SSHD_DIR="$d"
+    echo '# empty' > "$d/sshd_config"
+    echo 'UsePAM yes' > "$d/sshd_config.d/100-macos.conf"
+    echo 'PasswordAuthentication no' > "$d/sshd_config.d/100-anzen.conf"
+    V2="$BATS_TEST_TMPDIR/kbd.json"
+    mac --check=ssh --json-v2 --output="$V2"
+    [[ "$output" == *"[WARN] SSH password authentication enabled"* ]]
+    [[ "$(v2_finding 'ssh.daemon.password_authentication')" == *'KbdInteractiveAuthentication yes (default), UsePAM yes'* ]]
+    echo 'KbdInteractiveAuthentication no' >> "$d/sshd_config.d/100-anzen.conf"
+    mac --check=ssh
+    [[ "$output" == *"[ OK ] SSH password authentication disabled"* ]]
+}
+
+@test "macos: update settings of a management profile win over the local ones" {
+    local b="$BATS_TEST_TMPDIR/mdm"
+    mkdir -p "$b"
+    printf '#!/bin/sh\ncase "$2:$3" in\n"/Library/Managed Preferences/com.apple.SoftwareUpdate:CriticalUpdateInstall") echo 0 ;;\n/Library/Preferences/com.apple.SoftwareUpdate:*) echo 1 ;;\n*) exit 1 ;;\nesac\n' > "$b/defaults"
+    chmod +x "$b/defaults"
+    PATH="$b:$PATH" mac --check=updates
+    [[ "$output" == *"[FAIL] CriticalUpdateInstall disabled"* ]]
+    [[ "$output" == *"[ OK ] ConfigDataInstall enabled"* ]]
+}
+
+@test "macos: a launch daemon behind a link is judged by the program, not by the link" {
+    local t="$BATS_TEST_TMPDIR" d="$BATS_TEST_TMPDIR/LaunchDaemons"
+    mkdir -p "$d" "$t/bin"
+    printf '#!/bin/sh\n' > "$t/bin/closed"; printf '#!/bin/sh\n' > "$t/bin/open"
+    chmod 755 "$t/bin/closed"; chmod 777 "$t/bin/open"
+    # New links have mode 755 on macOS and 777 on Linux
+    (umask 022; ln -s closed "$t/bin/link-closed"; ln -s open "$t/bin/link-open")
+    echo "Program=$t/bin/link-closed" > "$d/com.example.closed.plist"
+    echo "Program=$t/bin/link-open" > "$d/com.example.open.plist"
+    chmod 644 "$d"/*.plist
+    ANZEN_LAUNCHD_DIRS="$d" ANZEN_ROOT_UID="$(id -u)" mac --check=launchd
+    [[ "$output" == *"[FAIL] Launch daemon com.example.open runs a program non-root users can change: $t/bin/link-open"* ]]
+    [[ "$output" != *"com.example.closed"* ]]
+}
+
+@test "macos: a launch daemon that starts a shell script is judged by the script" {
+    local t="$BATS_TEST_TMPDIR" d="$BATS_TEST_TMPDIR/LaunchDaemons"
+    mkdir -p "$d" "$t/bin"
+    printf '#!/bin/sh\n' > "$t/bin/bash"; printf 'x\n' > "$t/bin/loose.sh"; printf 'x\n' > "$t/bin/tight.sh"
+    chmod 755 "$t/bin/bash" "$t/bin/tight.sh"; chmod 777 "$t/bin/loose.sh"
+    printf 'ProgramArguments.0=%s\nProgramArguments.1=-e\nProgramArguments.2=%s\n' "$t/bin/bash" "$t/bin/loose.sh" > "$d/com.example.loose.plist"
+    printf 'ProgramArguments.0=%s\nProgramArguments.1=%s\n' "$t/bin/bash" "$t/bin/tight.sh" > "$d/com.example.tight.plist"
+    chmod 644 "$d"/*.plist
+    ANZEN_LAUNCHD_DIRS="$d" ANZEN_ROOT_UID="$(id -u)" mac --check=launchd
+    [[ "$output" == *"[FAIL] Launch daemon com.example.loose runs a program non-root users can change: $t/bin/loose.sh"* ]]
+    [[ "$output" != *"com.example.tight"* ]]
+}
+
+@test "macos: the last accepted risk counts without a newline after it" {
+    mac --check=filevault --json --output="$BATS_TEST_TMPDIR/a.json"
+    printf '%s 2999-01-01 test Mac' "$(grep -oE 'filevault-[0-9a-f]{8}' "$BATS_TEST_TMPDIR/a.json" | head -1)" > "$BATS_TEST_TMPDIR/accept"
+    mac --check=filevault --accept="$BATS_TEST_TMPDIR/accept"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[accepted until 2999-01-01: test Mac]"* ]]
 }

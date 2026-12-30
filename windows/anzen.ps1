@@ -362,10 +362,16 @@ function Invoke-DefenderCheck {
     try { $s = Get-MpComputerStatus -ErrorAction Stop } catch {
         Warn "Defender status unavailable: $($_.Exception.Message)" -Status error; return
     }
-    if ($s.AntivirusEnabled)          { Ok 'Antivirus enabled' }
-    else                              { Fail 'Defender antivirus disabled' 'Set-MpPreference -DisableRealtimeMonitoring $false' }
-    if ($s.RealTimeProtectionEnabled) { Ok 'Real-time protection enabled' }
-    else                              { Fail 'Real-time protection disabled' 'Set-MpPreference -DisableRealtimeMonitoring $false' }
+    $mode = "$($s | Select-Object -ExpandProperty AMRunningMode -ErrorAction SilentlyContinue)"
+    # Next to another antivirus, Defender runs in passive mode without real-time protection
+    if (-not $s.RealTimeProtectionEnabled -and $mode -match 'Passive|EDR Block') {
+        Info "Defender status: $mode, another antivirus should protect this computer — verify it manually" -Status manual
+    } else {
+        if ($s.AntivirusEnabled)          { Ok 'Antivirus enabled' }
+        else                              { Fail 'Defender antivirus disabled' 'Set-MpPreference -DisableRealtimeMonitoring $false' }
+        if ($s.RealTimeProtectionEnabled) { Ok 'Real-time protection enabled' }
+        else                              { Fail 'Real-time protection disabled' 'Set-MpPreference -DisableRealtimeMonitoring $false' }
+    }
     $sigAge = [int]$s.AntivirusSignatureAge
     if ($sigAge -gt 7) { Warn "Antivirus signatures $sigAge days old" 'Update-MpSignature' }
     else               { Ok   "Antivirus signatures $sigAge days old" }
@@ -374,7 +380,6 @@ function Invoke-DefenderCheck {
         else                      { Warn 'Tamper protection off' 'Start-Process windowsdefender://threatsettings' }
     }
     # Cloud lookups and PUA blocking: only meaningful while Defender is the active antivirus
-    $mode = $s | Select-Object -ExpandProperty AMRunningMode -ErrorAction SilentlyContinue
     if ($mode -and $mode -ne 'Normal') { return }
     $p = Get-MpPreference -ErrorAction SilentlyContinue
     if (-not $p) { Info 'Defender preferences unavailable' -Status error; return }
@@ -421,12 +426,13 @@ function Invoke-DefenderCheck {
 
 function Invoke-FirewallCheck {
     Section 'Windows Firewall'
-    $profiles = Get-NetFirewallProfile -ErrorAction SilentlyContinue
+    # ActiveStore: what applies now, Group Policy included. The default store has only the local settings
+    $profiles = Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction SilentlyContinue
     if (-not $profiles) { Warn 'Firewall profiles unavailable (needs NetSecurity module)' -Status error; return }
     foreach ($p in $profiles) {
         Resource 'firewall_profile' $p.Name
         Evidence 'Get-NetFirewallProfile' "Enabled=$($p.Enabled) DefaultInboundAction=$($p.DefaultInboundAction)"
-        if (-not $p.Enabled) {
+        if ("$($p.Enabled)" -ne 'True') {
             Fail "Firewall profile $($p.Name) disabled" "Set-NetFirewallProfile -Profile $($p.Name) -Enabled True"
         } elseif ($p.DefaultInboundAction -eq 'Allow') {
             Fail "Firewall profile $($p.Name) allows inbound by default" "Set-NetFirewallProfile -Profile $($p.Name) -DefaultInboundAction Block"
@@ -437,25 +443,37 @@ function Invoke-FirewallCheck {
 
     # Enabled inbound allow rules with no port, program or remote-address
     # limit open the whole host, whatever the default action says
-    $rules = @(Get-NetFirewallRule -Direction Inbound -Action Allow -Enabled True -ErrorAction SilentlyContinue)
-    if (-not $rules) { Info 'Inbound allow rules of the firewall unavailable' -Status error; return }
-    $ports = @{}; foreach ($f in @(Get-NetFirewallPortFilter -All -ErrorAction SilentlyContinue)) { $ports[$f.InstanceID] = $f }
-    $addrs = @{}; foreach ($f in @(Get-NetFirewallAddressFilter -All -ErrorAction SilentlyContinue)) { $addrs[$f.InstanceID] = $f }
-    $apps = @{};  foreach ($f in @(Get-NetFirewallApplicationFilter -All -ErrorAction SilentlyContinue)) { $apps[$f.InstanceID] = $f }
-    $any = 0
-    foreach ($r in $rules) {
-        $pf = $ports[$r.Name]; $af = $addrs[$r.Name]; $ap = $apps[$r.Name]
-        if (-not ($pf -and $af -and $ap)) { continue }
-        if ("$($pf.Protocol)" -eq 'Any' -and "$($af.RemoteAddress)" -eq 'Any' -and "$($ap.Program)" -eq 'Any') {
-            $any++
-            Resource 'firewall_rule' $r.Name
-            Evidence 'Get-NetFirewallRule' 'Direction=Inbound Action=Allow Protocol=Any RemoteAddress=Any Program=Any'
-            Warn "Firewall rule '$($r.DisplayName)' allows any inbound traffic" "Disable-NetFirewallRule -Name $(ConvertTo-PsLiteral $r.Name)"
+    $all = 0; $any = 0; $unread = 0
+    # The local rules, then those of Group Policy, which the default store does not have
+    foreach ($store in 'PersistentStore', 'RSOP') {
+        try { $rules = @(Get-NetFirewallRule -PolicyStore $store -Direction Inbound -Action Allow -Enabled True -ErrorAction SilentlyContinue) } catch { $rules = @() }
+        if (-not $rules) {
+            if ($store -eq 'RSOP') { break }
+            Info 'Inbound allow rules of the firewall unavailable' -Status error; continue
+        }
+        $all += $rules.Count
+        $ports = @{}; foreach ($f in @(Get-NetFirewallPortFilter -All -PolicyStore $store -ErrorAction SilentlyContinue)) { $ports[$f.InstanceID] = $f }
+        $addrs = @{}; foreach ($f in @(Get-NetFirewallAddressFilter -All -PolicyStore $store -ErrorAction SilentlyContinue)) { $addrs[$f.InstanceID] = $f }
+        $apps = @{};  foreach ($f in @(Get-NetFirewallApplicationFilter -All -PolicyStore $store -ErrorAction SilentlyContinue)) { $apps[$f.InstanceID] = $f }
+        foreach ($r in $rules) {
+            $pf = $ports[$r.Name]; $af = $addrs[$r.Name]; $ap = $apps[$r.Name]
+            if (-not ($pf -and $af -and $ap)) { $unread++; continue }
+            # A rule for one Store app names its package and leaves the program at Any
+            $package = "$($ap | Select-Object -ExpandProperty Package -ErrorAction SilentlyContinue)"
+            if ($package -and $package -ne 'Any') { continue }
+            if ("$($pf.Protocol)" -eq 'Any' -and "$($af.RemoteAddress)" -eq 'Any' -and "$($ap.Program)" -eq 'Any') {
+                $any++
+                Resource 'firewall_rule' $r.Name
+                Evidence 'Get-NetFirewallRule' "PolicyStore=$store Direction=Inbound Action=Allow Protocol=Any RemoteAddress=Any Program=Any"
+                Warn "Firewall rule '$($r.DisplayName)' allows any inbound traffic" $(if ($store -eq 'RSOP') { '# the rule comes from Group Policy: limit or remove it in its GPO' }
+                    else { "Disable-NetFirewallRule -Name $(ConvertTo-PsLiteral $r.Name)" })
+            }
         }
     }
-    # Without the filters no rule was compared
-    $st = if ($ports.Count -and $addrs.Count -and $apps.Count) { '' } else { 'error' }
-    if (-not $any) { Ok "No inbound rule allows any traffic ($($rules.Count) allow rules)" -Status $st }
+    if (-not $all -or $any) { return }
+    # A rule without its filters was not compared
+    if ($unread) { Evidence 'Get-NetFirewallRule' "no filters found for $unread of $all rules" }
+    Ok "No inbound rule allows any traffic ($all allow rules)" -Status $(if ($unread) { 'error' } else { '' })
 }
 
 function Invoke-AccountsCheck {
@@ -468,10 +486,10 @@ function Invoke-AccountsCheck {
     if ($guest -and $guest.Enabled) { Fail 'Guest account enabled' "Disable-LocalUser -SID $($guest.SID)" }
     else                            { Ok 'Guest account disabled' -Status $(if ($users.Count) { '' } else { 'error' }) }
     $admin = $users | Where-Object { $_.SID.Value -like '*-500' }
-    if ($admin -and $admin.Enabled) { Resource 'user' $admin.Name; Warn "Built-in Administrator account '$($admin.Name)' enabled" "Disable-LocalUser -SID $($admin.SID)" }
+    if ($admin -and $admin.Enabled) { Resource 'user' $admin.Name; Warn "Built-in Administrator account '$($admin.Name)' enabled" "Disable-LocalUser -SID $($admin.SID)  # only when you can log in with another administrator account: on a server this is often the only one" }
 
     foreach ($u in $users | Where-Object { $_.Enabled }) {
-        if (-not $u.PasswordRequired) { Resource 'user' $u.Name; Fail "Account $($u.Name) does not require a password" "net user `"$($u.Name)`" /passwordreq:yes" }
+        if (-not $u.PasswordRequired) { Resource 'user' $u.Name; Fail "Account $($u.Name) does not require a password" "net user $(ConvertTo-PsLiteral $u.Name) /passwordreq:yes" }
     }
     try {
         $members = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop)
@@ -543,7 +561,7 @@ function Invoke-BitLockerCheck {
     Resource 'disk' $v.MountPoint
     Evidence 'Get-BitLockerVolume' "ProtectionStatus=$($v.ProtectionStatus) EncryptionMethod=$($v.EncryptionMethod)"
     if ($v.ProtectionStatus -eq 'On') { Ok "System drive $($v.MountPoint) encrypted ($($v.EncryptionMethod))" }
-    else { Warn "System drive $($v.MountPoint) not protected by BitLocker" "Enable-BitLocker -MountPoint $env:SystemDrive -TpmProtector"; return }
+    else { Warn "System drive $($v.MountPoint) not protected by BitLocker" "Add-BitLockerKeyProtector -MountPoint $env:SystemDrive -RecoveryPasswordProtector; Enable-BitLocker -MountPoint $env:SystemDrive -TpmProtector  # save the recovery password outside this computer first: without it a TPM or firmware change locks the data out"; return }
     # Without a recovery password a TPM reset, firmware update or board swap locks the data out
     $types = @($v | Select-Object -ExpandProperty KeyProtector -ErrorAction SilentlyContinue |
         ForEach-Object { "$($_ | Select-Object -ExpandProperty KeyProtectorType -ErrorAction SilentlyContinue)" })
@@ -635,12 +653,17 @@ function Invoke-SmbCheck {
 function Invoke-RdpCheck {
     Section 'Remote Desktop'
     $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
-    if ((Get-RegValue $ts 'fDenyTSConnections') -ne 0) { RegEvidence $ts 'fDenyTSConnections'; Ok 'Remote Desktop disabled'; return }
+    # A value set by Group Policy wins over the local one
+    $gpo = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+    $key = if ($null -ne (Get-RegValue $gpo 'fDenyTSConnections')) { $gpo } else { $ts }
+    if ((Get-RegValue $key 'fDenyTSConnections') -ne 0) { RegEvidence $key 'fDenyTSConnections'; Ok 'Remote Desktop disabled'; return }
     Info 'Remote Desktop enabled'
     $rdp = "$ts\WinStations\RDP-Tcp"
-    RegEvidence $rdp 'UserAuthentication'
-    if ((Get-RegValue $rdp 'UserAuthentication') -ne 1) {
-        Fail 'Remote Desktop without Network Level Authentication' "Set-ItemProperty '$rdp' UserAuthentication 1"
+    $key = if ($null -ne (Get-RegValue $gpo 'UserAuthentication')) { $gpo } else { $rdp }
+    RegEvidence $key 'UserAuthentication'
+    if ((Get-RegValue $key 'UserAuthentication') -ne 1) {
+        Fail 'Remote Desktop without Network Level Authentication' $(if ($key -eq $gpo) { '# GPO: Require user authentication for remote connections by using Network Level Authentication = Enabled' }
+            else { "Set-ItemProperty '$rdp' UserAuthentication 1" })
     } else { Ok 'Remote Desktop requires Network Level Authentication' }
     $port = Get-RegValue $rdp 'PortNumber'
     if ($port) { Info "Remote Desktop port $port" }
@@ -662,10 +685,14 @@ function Invoke-CredentialProtectionCheck {
 
     $dg = Get-CimInstance -Namespace 'root\Microsoft\Windows\DeviceGuard' -ClassName Win32_DeviceGuard -ErrorAction SilentlyContinue
     if (-not $dg) { Info 'Credential Guard state unavailable' -Status error; return }
-    $caption = "$((Get-OsInfo).Name)"
+    $role = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty DomainRole -ErrorAction SilentlyContinue
+    # EditionID is the same in every language; the name is "Entreprise" on a French Windows
+    $edition = "$(Get-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' 'EditionID')"
+    if (-not $edition) { $edition = "$((Get-OsInfo).Name)" }
     if (@($dg.SecurityServicesRunning) -contains 1) { Ok 'Credential Guard running' }
     elseif (@($dg.AvailableSecurityProperties) -notcontains 1) { Info 'Credential Guard unavailable: no virtualization-based security support (hardware or VM)' -Status not_applicable }
-    elseif ($caption -notmatch 'Enterprise|Education|Server') { Info 'Credential Guard needs the Enterprise, Education or Server edition' -Status not_applicable }
+    elseif ($role -ge 4) { Info 'Credential Guard is not recommended on a domain controller' -Status not_applicable }
+    elseif ($edition -notmatch '(^|IoT|\s)(Enterprise|Education|Server)') { Info 'Credential Guard needs the Enterprise, Education or Server edition' -Status not_applicable }
     else { Warn 'Credential Guard not running' '# GPO: Computer Configuration > Administrative Templates > System > Device Guard > Turn On Virtualization Based Security (Credential Guard: Enabled with UEFI lock)' }
 }
 
@@ -729,7 +756,7 @@ function Invoke-PowerShellCheck {
     $sbl = Get-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' 'EnableScriptBlockLogging'
     RegEvidence 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' 'EnableScriptBlockLogging'
     if ($sbl -eq 1) { Ok 'Script block logging enabled' }
-    else { Warn 'PowerShell script block logging disabled' "New-Item -Force 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' | Out-Null; Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' EnableScriptBlockLogging 1" }
+    else { Warn 'PowerShell script block logging disabled' "if (-not (Test-Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging')) { New-Item -Force 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' | Out-Null }; Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' EnableScriptBlockLogging 1" }
     if (Get-Command Get-WindowsOptionalFeature -ErrorAction SilentlyContinue) {
         try {
             $v2 = Get-WindowsOptionalFeature -Online -FeatureName MicrosoftWindowsPowerShellV2Root -ErrorAction Stop
@@ -856,7 +883,8 @@ function Find-LoaderFile([string]$Root, [int]$Depth = 7) {
         $n = [IO.Path]::GetFileName($d)
         if ($n -in 'node_modules', '.git', 'AppData') { continue }
         try {
-            if ((([IO.File]::GetAttributes($d)) -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            # Links are not followed. A OneDrive folder is a reparse point too, but no link
+            if (([IO.File]::GetAttributes($d) -band [IO.FileAttributes]::ReparsePoint) -and (Get-Item -LiteralPath $d -Force -ErrorAction Stop).LinkType) { continue }
             if ($n -in '.claude', '.vscode') {
                 $f = [IO.Path]::Combine($d, 'setup.mjs')
                 if ([IO.File]::Exists($f)) { $f }
@@ -932,8 +960,9 @@ function Invoke-LapsCheck {
             -Status $(if ($cs) { 'not_applicable' } else { 'error' })
         return
     }
-    foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\LAPS',
-                   'HKLM:\SOFTWARE\Policies\Microsoft\Windows\LAPS',
+    # In the order Windows LAPS reads them: Intune (CSP), Group Policy, local
+    foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Policies\LAPS',
+                   'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\LAPS',
                    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\LAPS\Config') {
         $v = Get-RegValue $k 'BackupDirectory'
         if ($v -in 1, 2) { RegEvidence $k 'BackupDirectory' }
@@ -990,7 +1019,7 @@ function Invoke-NameResolutionCheck {
     $dns = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient'
     RegEvidence $dns 'EnableMulticast'
     if ((Get-RegValue $dns 'EnableMulticast') -eq 0) { Ok 'LLMNR disabled' }
-    else { Warn 'LLMNR enabled (name spoofing on the local network)' "New-Item -Force '$dns' | Out-Null; Set-ItemProperty '$dns' EnableMulticast 0" }
+    else { Warn 'LLMNR enabled (name spoofing on the local network)' "if (-not (Test-Path '$dns')) { New-Item -Force '$dns' | Out-Null }; Set-ItemProperty '$dns' EnableMulticast 0" }
     $ad = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=TRUE' -ErrorAction SilentlyContinue)
     if (-not $ad.Count) { Info 'No network adapters with IP found' -Status error; return }
     $on = @($ad | Where-Object { $_.TcpipNetbiosOptions -ne 2 })
@@ -1027,6 +1056,11 @@ function Get-TaskScriptPath([string]$Exe, [string]$Arguments) {
     return $null
 }
 
+# Name of a well-known account in the language of this Windows, or ''
+function Get-SidName([string]$Sid) {
+    try { return ([Security.Principal.SecurityIdentifier]::new($Sid)).Translate([Security.Principal.NTAccount]).Value } catch { return '' }
+}
+
 function Invoke-PrivEscCheck {
     Section 'Privilege Escalation'
     $bad = 0; $checked = 0; $script:Unreadable.Clear()
@@ -1047,9 +1081,10 @@ function Invoke-PrivEscCheck {
         $bad += Test-PrivilegedBinary "Service $($s.Name) runs as $account" $exe
     }
     if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
+        $system = Get-SidName 'S-1-5-18'   # for example "AUTORITE NT\Système"
         foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue)) {
             $uid = "$($t.Principal.UserId)"
-            $as = if ($uid -match '^(SYSTEM|NT AUTHORITY\\SYSTEM|S-1-5-18|LocalSystem)$') { 'as SYSTEM' }
+            $as = if ($uid -match '^(SYSTEM|NT AUTHORITY\\SYSTEM|S-1-5-18|LocalSystem)$' -or ($uid -and $uid -in $system, ($system -split '\\')[-1])) { 'as SYSTEM' }
                   elseif ("$($t.Principal.RunLevel)" -eq 'Highest') { 'elevated' } else { '' }
             if (-not $as) { continue }
             foreach ($a in @($t.Actions)) {
@@ -1151,7 +1186,7 @@ function Invoke-AuditPolicyCheck {
     $pa = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit'
     RegEvidence $pa 'ProcessCreationIncludeCmdLine_Enabled'
     if ((Get-RegValue $pa 'ProcessCreationIncludeCmdLine_Enabled') -eq 1) { Ok 'Process creation events include the command line' }
-    else { Warn 'Process creation events do not include the command line' "New-Item -Force '$pa' | Out-Null; Set-ItemProperty '$pa' ProcessCreationIncludeCmdLine_Enabled 1" }
+    else { Warn 'Process creation events do not include the command line' "if (-not (Test-Path '$pa')) { New-Item -Force '$pa' | Out-Null }; Set-ItemProperty '$pa' ProcessCreationIncludeCmdLine_Enabled 1" }
     try {
         $log = Get-WinEvent -ListLog Security -ErrorAction Stop
         $mb = [int]($log.MaximumSizeInBytes / 1MB)
@@ -1775,6 +1810,10 @@ function Invoke-Fleet([string[]]$Hosts, [string[]]$Formats, [string[]]$Checks) {
 
 # Dot-sourcing (". .\anzen.ps1", as the Pester tests do) loads the functions only
 if ($MyInvocation.InvocationName -eq '.') { return }
+
+# Dates in reports and in the accept file are ISO 8601. Some regions write another
+# time separator (Finland) or another year (Thailand, Saudi Arabia)
+[Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture
 
 if ($List) { $Modules.Keys | ForEach-Object { $_ }; exit 0 }
 

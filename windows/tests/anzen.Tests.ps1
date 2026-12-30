@@ -177,9 +177,9 @@ Describe 'New Windows checks' {
     }
     It 'flags inbound rules that allow any traffic' {
         Mock Get-NetFirewallProfile { [pscustomobject]@{ Name = 'Domain'; Enabled = $true; DefaultInboundAction = 'Block' } }
-        Mock Get-NetFirewallRule { @(
+        Mock Get-NetFirewallRule { if ("$args $(Get-Variable PolicyStore -ValueOnly -ErrorAction SilentlyContinue)" -notmatch 'RSOP') { @(
             [pscustomobject]@{ Name = 'open-all'; DisplayName = "Bob's test" },
-            [pscustomobject]@{ Name = 'rdp'; DisplayName = 'Remote Desktop' }) }
+            [pscustomobject]@{ Name = 'rdp'; DisplayName = 'Remote Desktop' }) } }
         Mock Get-NetFirewallPortFilter { @(
             [pscustomobject]@{ InstanceID = 'open-all'; Protocol = 'Any' },
             [pscustomobject]@{ InstanceID = 'rdp'; Protocol = 'TCP' }) }
@@ -709,5 +709,162 @@ Describe 'JSON v2 report' {
         & (Get-Process -Id $PID).Path -NoProfile -File $copy -Check smb,rdp -JsonV2 -Quiet -Offline -Output $out *> $null
         $line = '  "coverage": {"privileged": true, "modules_run": ["smb"], "modules_not_selected": ["uac"], "modules_failed": ["rdp"], "checks_cut": []},'
         [IO.File]::ReadAllLines($out)[5] | Should -BeExactly $line
+    }
+}
+
+# Domain-joined, managed, non-English and server machines
+Describe 'Windows variants' {
+    BeforeAll {
+        foreach ($c in 'Get-CimInstance', 'Get-ScheduledTask', 'Get-Service', 'Get-LocalUser', 'Get-LocalGroupMember', 'Get-MpPreference', 'Get-MpComputerStatus', 'Get-BitLockerVolume',
+                       'Get-NetFirewallProfile', 'Get-NetFirewallRule', 'Get-NetFirewallPortFilter', 'Get-NetFirewallAddressFilter', 'Get-NetFirewallApplicationFilter') {
+            if (-not (Get-Command $c -ErrorAction SilentlyContinue)) { New-Item -Path "function:global:$c" -Value { } | Out-Null }
+        }
+    }
+    BeforeEach { Reset-Findings }
+    It 'reads the firewall profiles that apply, Group Policy included' {
+        Mock Get-NetFirewallProfile {
+            $gpo = "$args $(Get-Variable PolicyStore -ValueOnly -ErrorAction SilentlyContinue)" -match 'ActiveStore'
+            [pscustomobject]@{ Name = 'Domain'; Enabled = $(if ($gpo) { 'False' } else { 'True' }); DefaultInboundAction = 'Block' }
+        }
+        Invoke-FirewallCheck 6>$null
+        $script:Findings[0].message | Should -Be 'Firewall profile Domain disabled'
+        $script:Findings[0].level | Should -Be 'FAIL'
+    }
+    It 'finds an open firewall rule that comes from Group Policy' {
+        Mock Get-NetFirewallProfile { [pscustomobject]@{ Name = 'Domain'; Enabled = 'True'; DefaultInboundAction = 'Block' } }
+        Mock Get-NetFirewallRule { if ("$args $(Get-Variable PolicyStore -ValueOnly -ErrorAction SilentlyContinue)" -match 'RSOP') { [pscustomobject]@{ Name = 'gpo'; DisplayName = 'Management' } }
+            else { [pscustomobject]@{ Name = 'local'; DisplayName = 'Local' } } }
+        Mock Get-NetFirewallPortFilter { [pscustomobject]@{ InstanceID = 'gpo'; Protocol = 'Any' }; [pscustomobject]@{ InstanceID = 'local'; Protocol = 'TCP' } }
+        Mock Get-NetFirewallAddressFilter { [pscustomobject]@{ InstanceID = 'gpo'; RemoteAddress = 'Any' }; [pscustomobject]@{ InstanceID = 'local'; RemoteAddress = 'Any' } }
+        Mock Get-NetFirewallApplicationFilter { [pscustomobject]@{ InstanceID = 'gpo'; Program = 'Any' }; [pscustomobject]@{ InstanceID = 'local'; Program = 'Any' } }
+        Invoke-FirewallCheck 6>$null
+        $w = @($script:Findings | Where-Object level -eq 'WARN')
+        $w.message | Should -Be "Firewall rule 'Management' allows any inbound traffic"
+        $w[0].remedy | Should -Match '^# .*GPO'
+    }
+    It 'does not pass the firewall rules when one rule has no filters' {
+        Mock Get-NetFirewallProfile { [pscustomobject]@{ Name = 'Domain'; Enabled = 'True'; DefaultInboundAction = 'Block' } }
+        Mock Get-NetFirewallRule { if ("$args $(Get-Variable PolicyStore -ValueOnly -ErrorAction SilentlyContinue)" -notmatch 'RSOP') { [pscustomobject]@{ Name = 'a'; DisplayName = 'a' }; [pscustomobject]@{ Name = 'b'; DisplayName = 'b' } } }
+        Mock Get-NetFirewallPortFilter { [pscustomobject]@{ InstanceID = 'a'; Protocol = 'TCP' } }
+        Mock Get-NetFirewallAddressFilter { [pscustomobject]@{ InstanceID = 'a'; RemoteAddress = 'Any' } }
+        Mock Get-NetFirewallApplicationFilter { [pscustomobject]@{ InstanceID = 'a'; Program = 'Any' } }
+        Invoke-FirewallCheck 6>$null
+        ($script:Findings | Where-Object message -eq 'No inbound rule allows any traffic (2 allow rules)').status | Should -Be 'error'
+    }
+    It 'does not flag the firewall rules of Store apps' {
+        Mock Get-NetFirewallProfile { [pscustomobject]@{ Name = 'Domain'; Enabled = 'True'; DefaultInboundAction = 'Block' } }
+        Mock Get-NetFirewallRule { if ("$args $(Get-Variable PolicyStore -ValueOnly -ErrorAction SilentlyContinue)" -notmatch 'RSOP') { [pscustomobject]@{ Name = 'app'; DisplayName = 'Photos' } } }
+        Mock Get-NetFirewallPortFilter { [pscustomobject]@{ InstanceID = 'app'; Protocol = 'Any' } }
+        Mock Get-NetFirewallAddressFilter { [pscustomobject]@{ InstanceID = 'app'; RemoteAddress = 'Any' } }
+        Mock Get-NetFirewallApplicationFilter { [pscustomobject]@{ InstanceID = 'app'; Program = 'Any'; Package = 'S-1-15-2-1-2-3-4-5-6-7' } }
+        Invoke-FirewallCheck 6>$null
+        @($script:Findings | Where-Object level -eq 'WARN').Count | Should -Be 0
+        ($script:Findings | Where-Object message -like 'No inbound rule*').status | Should -Be 'pass'
+    }
+    It 'follows the Remote Desktop settings of Group Policy' {
+        Mock Get-RegValue {
+            $policy = $Path -like '*\Policies\*'
+            switch ($Name) { 'fDenyTSConnections' { if ($policy) { 0 } else { 1 } } 'UserAuthentication' { if ($policy) { 0 } else { 1 } } default { $null } }
+        }
+        Invoke-RdpCheck 6>$null
+        ($script:Findings | Where-Object level -eq 'FAIL').message | Should -Be 'Remote Desktop without Network Level Authentication'
+        ($script:Findings | Where-Object level -eq 'FAIL').remedy | Should -Match '^# GPO'
+        Reset-Findings
+        Mock Get-RegValue { if ($Path -notlike '*\Policies\*') { switch ($Name) { 'fDenyTSConnections' { 0 } 'UserAuthentication' { 1 } default { $null } } } }
+        Invoke-RdpCheck 6>$null
+        ($script:Findings | Where-Object level -eq 'OK').message | Should -Be 'Remote Desktop requires Network Level Authentication'
+    }
+    It 'finds Windows LAPS that Intune configured' {
+        Mock Get-CimInstance { [pscustomobject]@{ PartOfDomain = $true } }
+        Mock Get-RegValue { if ($Path -eq 'HKLM:\SOFTWARE\Microsoft\Policies\LAPS' -and $Name -eq 'BackupDirectory') { 1 } }
+        Invoke-LapsCheck 6>$null
+        $script:Findings[0].message | Should -Be 'Windows LAPS backs up the local admin password to Entra ID'
+    }
+    It 'writes ISO dates and honours the accept file in every region' {
+        $text = [IO.File]::ReadAllText([IO.Path]::Combine($PSScriptRoot, '..', 'anzen.ps1'))
+        $start = $text.IndexOf('$Modules = [ordered]@{'); $end = $text.IndexOf("`n}", $start)
+        $text = $text.Substring(0, $start) + "function Test-Admin { `$true }`nfunction Bad { Section 'SMB'; Fail 'SMBv1 server enabled' }`n`$Modules = [ordered]@{ smb = 'Bad'" + $text.Substring($end)
+        $copy = Join-Path $TestDrive 'culture.ps1'; $out = Join-Path $TestDrive 'culture.json'; $accept = Join-Path $TestDrive 'culture.accept'
+        [IO.File]::WriteAllText($copy, $text, (New-Object Text.UTF8Encoding $true))
+        # Valid until tomorrow, and expired yesterday
+        foreach ($days in 1, -1) {
+            $until = (Get-Date).AddDays($days).ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)
+            [IO.File]::WriteAllText($accept, "$(Get-FindingId 'SMB' 'SMBv1 server enabled') $until test")
+            foreach ($c in 'fi-FI', 'th-TH', 'ar-SA') {
+                & (Get-Process -Id $PID).Path -NoProfile -Command "[Threading.Thread]::CurrentThread.CurrentCulture = '$c'; & '$copy' -Json -Quiet -Offline -AcceptFile '$accept' -Output '$out'" *> $null
+                $json = [IO.File]::ReadAllText($out)
+                $json | Should -Match "`"date`": `"$((Get-Date).ToUniversalTime().Year)-\d\d-\d\dT\d\d:\d\d:\d\dZ`"" -Because $c
+                $json | Should -Match "`"level`": `"$(if ($days -gt 0) { 'INFO' } else { 'FAIL' })`"" -Because "$c, accepted until $until"
+            }
+        }
+    }
+    It 'has no fix that empties a registry key: New-Item -Force makes an existing key again' {
+        $text = [IO.File]::ReadAllText([IO.Path]::Combine($PSScriptRoot, '..', 'anzen.ps1'))
+        $new = [regex]::Matches($text, "New-Item -Force ('[^']+')")
+        $new.Count | Should -Be 3
+        foreach ($m in $new) { $text | Should -Match ([regex]::Escape("if (-not (Test-Path $($m.Groups[1].Value))) { $($m.Value)")) }
+    }
+    It 'adds a recovery password before it turns BitLocker on' {
+        Mock Get-BitLockerVolume { [pscustomobject]@{ MountPoint = 'C:'; ProtectionStatus = 'Off'; EncryptionMethod = 'None'; KeyProtector = @() } }
+        Invoke-BitLockerCheck 6>$null
+        $script:Findings[0].remedy | Should -Match '^Add-BitLockerKeyProtector .*-RecoveryPasswordProtector; Enable-BitLocker .*  # save the recovery password'
+    }
+    It 'quotes account names and warns before the only administrator is disabled' {
+        Mock Get-RegValue { $null }
+        Mock Get-LocalGroupMember { [pscustomobject]@{ Name = 'Administrator' } }
+        Mock Get-LocalUser { @(
+            [pscustomobject]@{ Name = 'Administrator'; Enabled = $true; PasswordRequired = $true; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-500' } },
+            [pscustomobject]@{ Name = 'x$(calc)'; Enabled = $true; PasswordRequired = $false; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1001' } }) }
+        Invoke-AccountsCheck 6>$null
+        ($script:Findings | Where-Object message -like 'Built-in Administrator*').remedy | Should -Match '^Disable-LocalUser -SID .*S-1-5-21-1-2-3-500.*  # only when'
+        ($script:Findings | Where-Object message -like 'Account x*').remedy | Should -Be "net user 'x`$(calc)' /passwordreq:yes"
+    }
+    It 'does not fail Defender in passive mode next to another antivirus' {
+        Mock Get-MpComputerStatus { [pscustomobject]@{ AMRunningMode = 'Passive Mode'; AntivirusEnabled = $true; RealTimeProtectionEnabled = $false; AntivirusSignatureAge = 1 } }
+        Invoke-DefenderCheck 6>$null
+        @($script:Findings | Where-Object level -eq 'FAIL').Count | Should -Be 0
+        ($script:Findings | Where-Object message -like 'Defender status: Passive Mode*').status | Should -Be 'manual'
+        Reset-Findings
+        Mock Get-MpComputerStatus { [pscustomobject]@{ AMRunningMode = 'Normal'; AntivirusEnabled = $true; RealTimeProtectionEnabled = $false; AntivirusSignatureAge = 1 } }
+        Invoke-DefenderCheck 6>$null
+        ($script:Findings | Where-Object message -eq 'Real-time protection disabled').level | Should -Be 'FAIL'
+    }
+    It 'knows the SYSTEM account under its name in another language' {
+        Mock Get-CimInstance { }; Mock Get-Service { }; Mock Get-RegValue { $null }; Mock Test-Path { $true }
+        Mock Get-SidName { 'AUTORITE NT\Système' }
+        Mock Test-UserWritable { $Path -like '*open*' }
+        Mock Get-ScheduledTask { foreach ($u in 'Système', 'AUTORITE NT\Système', 'bob') { [pscustomobject]@{ TaskPath = '\'; TaskName = "t-$($u.Length)"
+            Principal = [pscustomobject]@{ UserId = $u; RunLevel = 'Limited' }; Actions = @([pscustomobject]@{ Execute = '/ops/open.exe'; Arguments = '' }) } } }
+        Invoke-PrivEscCheck 6>$null
+        @($script:Findings | Where-Object level -eq 'FAIL').message | Should -Be @(
+            'Scheduled task \t-7 runs as SYSTEM from a user-writable file: /ops/open.exe',
+            'Scheduled task \t-19 runs as SYSTEM from a user-writable file: /ops/open.exe')
+    }
+    It 'checks Credential Guard by edition ID, and not on a domain controller' {
+        $script:role = 1
+        Mock Get-CimInstance { if ("$args $(Get-Variable ClassName -ValueOnly -ErrorAction SilentlyContinue)" -match 'ComputerSystem') { [pscustomobject]@{ DomainRole = $script:role } }
+            else { [pscustomobject]@{ SecurityServicesRunning = @(0); AvailableSecurityProperties = @(1, 2) } } }
+        Mock Get-OsInfo { @{ Name = 'Microsoft Windows 11 Entreprise'; Version = '10.0' } }
+        $script:edition = 'Enterprise'
+        Mock Get-RegValue { if ($Name -eq 'EditionID') { $script:edition } }
+        Invoke-CredentialProtectionCheck 6>$null
+        ($script:Findings | Where-Object message -like 'Credential Guard*').message | Should -Be 'Credential Guard not running'
+        Reset-Findings; $script:edition = 'Professional'
+        Invoke-CredentialProtectionCheck 6>$null
+        ($script:Findings | Where-Object message -like 'Credential Guard*').status | Should -Be 'not_applicable'
+        Reset-Findings; $script:edition = 'ServerStandard'; $script:role = 5
+        Invoke-CredentialProtectionCheck 6>$null
+        ($script:Findings | Where-Object message -like 'Credential Guard*').message | Should -Be 'Credential Guard is not recommended on a domain controller'
+    }
+    It 'searches OneDrive folders for loader files, and does not follow links' {
+        $real = Join-Path $TestDrive 'elsewhere'; $root = Join-Path $TestDrive 'users'
+        New-Item -ItemType Directory -Force (Join-Path $real '.claude'), $root | Out-Null
+        Set-Content ([IO.Path]::Combine($real, '.claude', 'setup.mjs')) 'x'
+        New-Item -ItemType Junction -Path (Join-Path $root 'OneDrive') -Target $real -ErrorAction SilentlyContinue | Out-Null
+        if (-not (Test-Path (Join-Path $root 'OneDrive'))) { New-Item -ItemType SymbolicLink -Path (Join-Path $root 'OneDrive') -Target $real | Out-Null }
+        @(Find-LoaderFile $root).Count | Should -Be 0
+        # What PowerShell says about a cloud folder: a reparse point without a link type
+        Mock Get-Item { [pscustomobject]@{ LinkType = $null } }
+        @(Find-LoaderFile $root) | Should -Be ([IO.Path]::Combine($root, 'OneDrive', '.claude', 'setup.mjs'))
     }
 }
