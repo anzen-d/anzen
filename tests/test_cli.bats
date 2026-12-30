@@ -173,3 +173,16 @@ _custom() {
     run "$ANZEN_DIR/anzen.sh" --config="$OUT_DIR/c.conf" --check=site_x --parallel
     [[ "$output" == *"did not run to the end, their findings are missing: site_x"* ]]
 }
+
+@test "a report that cannot be written is an error, not a path to nothing" {
+    _custom site_x 'ok "fine"'
+    local f
+    for f in html txt json json-v2 sarif csv; do
+        run "$ANZEN_DIR/anzen.sh" --config="$OUT_DIR/c.conf" --check=site_x --"$f" --output=/dev/full
+        [ "$status" -eq 1 ] || { echo "$f: $status $output"; false; }
+        [[ "$output" == *"ERROR: could not write the "*" report to /dev/full"* ]]
+    done
+    run "$ANZEN_DIR/anzen.sh" --config="$OUT_DIR/c.conf" --check=site_x --json --output="$OUT_DIR/r.json"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"  JSON      : $OUT_DIR/r.json"* ]]
+}

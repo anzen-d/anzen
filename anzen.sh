@@ -564,7 +564,8 @@ elif [ -n "${HISTORY_DIR:-}" ]; then
     _prev=$(history_latest "$HISTORY_DIR")
     [ -n "$_prev" ] && NEW_FAILS=$(history_new_fails "$_prev")
     unset _prev
-    _hf=$(history_save "$HISTORY_DIR") && echo -e "${BOLD}${CYAN}  History   : $_hf${NC}"
+    if _hf=$(history_save "$HISTORY_DIR"); then echo -e "${BOLD}${CYAN}  History   : $_hf${NC}"
+    else echo "[WARN] This run was not saved to $HISTORY_DIR" >&2; fi
     unset _hf
     if [ -n "${DASHBOARD_FILE:-}" ]; then
         generate_dashboard "$HISTORY_DIR" "$DASHBOARD_FILE" && \
@@ -589,7 +590,7 @@ if ! $PARTIAL_RUN && [ "$OFFLINE" != true ] && agent_enrolled; then
     unset _pj _pu
 fi
 
-mkdir -p "$REPORT_DIR"
+mkdir -p "$REPORT_DIR" 2>/dev/null
 
 # Count enabled formats so --output= can be split across several of them
 _n_formats=0
@@ -613,25 +614,34 @@ _report_path() {
     fi
 }
 
+# _report LABEL FILE COMMAND [ARG...] — write one report, say where it is or that it failed
+REPORT_LOST=false
+_report() {
+    local label=$1 file=$2; shift 2
+    if "$@" "$file"; then
+        printf '%b  %-10s: %s%b\n' "$BOLD$CYAN" "$label" "$file" "$NC"
+    else
+        echo "ERROR: could not write the $label report to $file" >&2
+        REPORT_LOST=true
+    fi
+}
+
 # ── HTML ──────────────────────────────────────────────────────────────────────
 if $GENERATE_HTML; then
     HTML_FILE=$(_report_path html)
-    generate_html_report "$HTML_FILE"
-    echo -e "${BOLD}${CYAN}  HTML      : $HTML_FILE${NC}"
+    _report HTML "$HTML_FILE" generate_html_report
 fi
 
 # ── Text ──────────────────────────────────────────────────────────────────────
 if $GENERATE_TXT; then
     TXT_FILE=$(_report_path txt)
-    generate_txt_report "$TXT_FILE"
-    echo -e "${BOLD}${CYAN}  Text      : $TXT_FILE${NC}"
+    _report Text "$TXT_FILE" generate_txt_report
 fi
 
 # ── JSON ──────────────────────────────────────────────────────────────────────
 if $GENERATE_JSON; then
     JSON_FILE=$(_report_path json)
-    generate_json_report "$JSON_FILE"
-    echo -e "${BOLD}${CYAN}  JSON      : $JSON_FILE${NC}"
+    _report JSON "$JSON_FILE" generate_json_report
 fi
 
 # ── JSON v2 ───────────────────────────────────────────────────────────────────
@@ -639,34 +649,37 @@ if $GENERATE_JSON_V2; then
     # Not anzen_*.json: --explain and the TUI read those as v1 reports
     JSON_V2_FILE="$REPORT_DIR/anzen-v2_${TIMESTAMP}.json"
     [ -n "$OUTPUT_FILE" ] && JSON_V2_FILE=$(_report_path v2.json)
-    generate_json_v2_report "$JSON_V2_FILE"
-    echo -e "${BOLD}${CYAN}  JSON v2   : $JSON_V2_FILE${NC}"
+    _report "JSON v2" "$JSON_V2_FILE" generate_json_v2_report
 fi
 
 # ── SARIF ─────────────────────────────────────────────────────────────────────
 if $GENERATE_SARIF; then
     SARIF_FILE=$(_report_path sarif.json)
-    generate_sarif_report "$SARIF_FILE"
-    echo -e "${BOLD}${CYAN}  SARIF     : $SARIF_FILE${NC}"
+    _report SARIF "$SARIF_FILE" generate_sarif_report
 fi
 
 # ── CSV ───────────────────────────────────────────────────────────────────────
 if $GENERATE_CSV; then
     CSV_FILE=$(_report_path csv)
-    generate_csv_report "$CSV_FILE"
-    echo -e "${BOLD}${CYAN}  CSV       : $CSV_FILE${NC}"
+    _report CSV "$CSV_FILE" generate_csv_report
 fi
 
 # ── Remediate ─────────────────────────────────────────────────────────────────
 if $GENERATE_REMEDIATE; then
     REMEDIATE_FILE="$REPORT_DIR/remediate_${TIMESTAMP}.sh"
-    REMEDY_COUNT=$(generate_remediate_script "$REMEDIATE_FILE")
-    echo -e "${BOLD}${CYAN}  Remediate : $REMEDIATE_FILE ($REMEDY_COUNT commands)${NC}"
+    if REMEDY_COUNT=$(generate_remediate_script "$REMEDIATE_FILE"); then
+        echo -e "${BOLD}${CYAN}  Remediate : $REMEDIATE_FILE ($REMEDY_COUNT commands)${NC}"
+    else
+        echo "ERROR: could not write $REMEDIATE_FILE" >&2; REPORT_LOST=true
+    fi
 fi
 if $GENERATE_ANSIBLE; then
     PLAYBOOK_FILE="$REPORT_DIR/remediate_${TIMESTAMP}.yml"
-    REMEDY_COUNT=$(generate_ansible_playbook "$PLAYBOOK_FILE")
-    echo -e "${BOLD}${CYAN}  Ansible   : $PLAYBOOK_FILE ($REMEDY_COUNT findings)${NC}"
+    if REMEDY_COUNT=$(generate_ansible_playbook "$PLAYBOOK_FILE"); then
+        echo -e "${BOLD}${CYAN}  Ansible   : $PLAYBOOK_FILE ($REMEDY_COUNT findings)${NC}"
+    else
+        echo "ERROR: could not write $PLAYBOOK_FILE" >&2; REPORT_LOST=true
+    fi
 fi
 
 # ── Baseline ──────────────────────────────────────────────────────────────────
@@ -686,6 +699,7 @@ echo ""
 # shellcheck disable=SC2031
 FAIL_COUNT=$(grep -c "^FAIL	" "$FINDINGS_FILE" 2>/dev/null) || FAIL_COUNT=0
 WARN_COUNT=$(grep -c "^WARN	" "$FINDINGS_FILE" 2>/dev/null) || WARN_COUNT=0
+$REPORT_LOST && exit 1
 [ "$((10#${FAIL_COUNT:-0}))" -gt 0 ] && exit 1
 [ "$STRICT" = "true" ] && [ "$((10#${WARN_COUNT:-0}))" -gt 0 ] && exit 1
 [ "$DIFF_EXIT" -gt 0 ] && exit 2

@@ -67,7 +67,8 @@ history_store() {
     base="$d/$(date -u +%Y%m%dT%H%M%SZ)"; out="$base.json"
     # Two runs in the same second must not overwrite each other
     while [ -e "$out" ]; do out="$base-$n.json"; n=$((n + 1)); done
-    cp "$3" "$out" && chmod 600 "$out" || return 1
+    # Under another name first: a run cut short must not be the newest one
+    ( umask 077; cp "$3" "$out.tmp" ) && chmod 600 "$out.tmp" && mv "$out.tmp" "$out" || { rm -f "$out.tmp"; return 1; }
 
     # HISTORY_KEEP=0 keeps everything ("head -n -0" would list every run)
     local keep="${HISTORY_KEEP:-52}"
@@ -79,7 +80,7 @@ history_store() {
 # history_save DIR — write this run as a JSON report into this host's history
 history_save() {
     local tmp out; tmp=$(umask 077; mktemp)
-    generate_json_report "$tmp"
+    generate_json_report "$tmp" || { rm -f "$tmp"; return 1; }
     out=$(history_store "$1" "" "$tmp")
     local rc=$?
     rm -f "$tmp"

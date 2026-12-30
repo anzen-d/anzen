@@ -197,3 +197,15 @@ _run_of() {
     ! grep -a -q '<!--' "$HIST/index.html" || false
     grep -q 'byHost = Object.create(null)' "$HIST/index.html"
 }
+
+@test "a run that could not be written leaves nothing in the history" {
+    _run_of web 2026-01-01T00:00:00Z
+    cp() { command head -c 20 "$1" > "$2"; return 1; }
+    run _run_of web 2026-01-02T00:00:00Z
+    unset -f cp
+    [ "$(ls -A "$HIST"/web | wc -l)" -eq 1 ]
+    # A disk that fills up while the report is written
+    generate_json_report() { return 1; }
+    run history_save "$HIST"
+    [ "$status" -ne 0 ]
+}

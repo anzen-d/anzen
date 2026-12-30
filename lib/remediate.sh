@@ -154,7 +154,7 @@ PREAMBLE
         printf 'if [ "$_failed" -gt 0 ]; then echo "Remediation finished: $_failed command(s) failed — see above."; exit 1; fi\n'
         printf 'echo "Remediation script complete."\n'
 
-    } > "$output_file"
+    } > "$output_file" || return 1
 
     # Root runs it and it lists what is wrong with the host: owner only
     chmod 700 "$output_file"
